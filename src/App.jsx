@@ -1,18 +1,18 @@
 import React, { useEffect, useState } from 'react';
-import { 
-  LayoutDashboard, 
-  MapPin, 
-  Megaphone, 
-  Sparkles, 
-  ShoppingBag, 
-  Bell, 
-  User, 
-  Search, 
-  AlertTriangle, 
-  CheckCircle2, 
-  Send, 
-  ChevronRight, 
-  Bot, 
+import { createClient } from '@supabase/supabase-js';
+import {
+  LayoutDashboard,
+  MapPin,
+  Megaphone,
+  Sparkles,
+  ShoppingBag,
+  Bell,
+  User,
+  AlertTriangle,
+  CheckCircle2,
+  Send,
+  ChevronRight,
+  Bot,
   Leaf,
   LogOut,
   Lock,
@@ -28,6 +28,15 @@ import {
   Trash2
 } from 'lucide-react';
 
+const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || '';
+const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
+const supabase =
+  supabaseUrl && supabaseAnonKey
+    ? createClient(supabaseUrl, supabaseAnonKey)
+    : null;
+
+const SESSION_USER_KEY = 'pilahyuk_supabase_user';
+
 export default function App() {
   const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [authMode, setAuthMode] = useState('login');
@@ -36,14 +45,6 @@ export default function App() {
   const [registerName, setRegisterName] = useState('');
   const [authUser, setAuthUser] = useState(null);
 
-  useEffect(() => {
-    const token = sessionStorage.getItem('pilahyuk_token');
-    if (!token) return;
-    fetch('http://localhost:3001/api/auth/me', { headers: { Authorization: `Bearer ${token}` } })
-      .then(async (response) => { if (!response.ok) throw new Error('Sesi berakhir'); return response.json(); })
-      .then(({ user }) => { setAuthUser(user); setUserRole(user.role); setLoginForm((current) => ({ ...current, email: user.email })); setIsLoggedIn(true); })
-      .catch(() => sessionStorage.removeItem('pilahyuk_token'));
-  }, []);
   const [loginForm, setLoginForm] = useState({
     email: '',
     password: '',
@@ -54,16 +55,22 @@ export default function App() {
   const [userRole, setUserRole] = useState('guru');
   const [showProfileModal, setShowProfileModal] = useState(false);
 
-  // State Data Titik TPS (Disediakan 1 TPS utama)
-  const [tpsList, setTpsList] = useState([
-    { id: 1, name: 'TPS 01 - Depan Ruang Guru / TU', floor: 'Lantai 1', building: 'Gedung Utama', desc: 'Di samping pintu masuk utama Ruang Tata Usaha (TU), dekat dispenser galon.', types: 'Organik, Anorganik, B3', percentage: 88, status: 'Penuh' }
-  ]);
+  // State Data Titik TPS (sesuai kolom tps_locations: id, name, floor, building, description, types, percentage, status)
+  const [tpsList, setTpsList] = useState([]);
 
-  // Hitung Akumulasi Rata-rata Kapasitas secara Otomatis
-  const totalPercentageSum = tpsList.reduce((acc, tps) => acc + tps.percentage, 0);
-  const averageCapacity = tpsList.length > 0 ? Math.round(totalPercentageSum / tpsList.length) : 0;
-  
-  const capacityStatus = averageCapacity >= 75 ? 'SIAGA' : averageCapacity >= 50 ? 'WASPADA' : 'NORMAL';
+  const totalPercentageSum = tpsList.reduce(
+    (acc, tps) => acc + Number(tps.percentage || 0),
+    0
+  );
+  const averageCapacity =
+    tpsList.length > 0 ? Math.round(totalPercentageSum / tpsList.length) : 0;
+
+  const capacityStatus =
+    averageCapacity >= 75
+      ? 'SIAGA'
+      : averageCapacity >= 50
+      ? 'WASPADA'
+      : 'NORMAL';
 
   const [showTpsModal, setShowTpsModal] = useState(false);
   const [editingTps, setEditingTps] = useState(null);
@@ -71,64 +78,145 @@ export default function App() {
     name: '',
     floor: 'Lantai 1',
     building: 'Gedung Utama',
-    desc: '',
+    description: '',
     types: 'Organik & Anorganik',
     percentage: 15,
     status: 'Tersedia'
   });
 
-  // State Lapor (Khusus Guru)
+  // State Lapor (sesuai kolom reports: id, code, user_id, tps_id, location_name, waste_type, status, proof_image)
   const [reportForm, setReportForm] = useState({
-    location: 'TPS 01 - Depan Ruang Guru / TU',
-    type: 'Organik',
-    condition: 'Hampir Penuh',
-    note: ''
+    tps_id: null,
+    location_name: '',
+    waste_type: 'Organik',
+    condition: 'Hampir Penuh'
   });
   const [reportSuccess, setShowReportSuccess] = useState(false);
-  
-  // Antrean Laporan Petugas
-  const [recentReports, setRecentReports] = useState([
-    { id: 1, code: 'LP-2041', location: 'TPS 01 - Depan Ruang Guru / TU', time: '12 menit lalu', status: 'Menunggu', type: 'Organik (Penuh)', proof: null }
-  ]);
 
+  const [recentReports, setRecentReports] = useState([]);
   const [selectedTask, setSelectedTask] = useState(null);
   const [proofImage, setProofImage] = useState(null);
-  const [completedCount, setCompletedCount] = useState(2);
+  const [completedCount, setCompletedCount] = useState(0);
 
-  // State AI Helper (Tanya Al Pilah)
+  // State AI Helper (sesuai chat_rooms & chat_messages: role 'user' | 'assistant', content)
   const [chatInput, setChatInput] = useState('');
   const [chatMessages, setChatMessages] = useState([]);
   const [chatRooms, setChatRooms] = useState([]);
   const [activeChatRoomId, setActiveChatRoomId] = useState(null);
   const [isChatLoading, setIsChatLoading] = useState(false);
   const [isAiLoading, setIsAiLoading] = useState(false);
-  const apiBase = import.meta.env.VITE_API_BASE_URL || 'http://localhost:3001';
 
-  const getAuthHeaders = () => ({
-    'Content-Type': 'application/json',
-    Authorization: `Bearer ${sessionStorage.getItem('pilahyuk_token') || ''}`
-  });
+  const ensureSupabase = () => {
+    if (!supabase) {
+      throw new Error(
+        'Konfigurasi VITE_SUPABASE_URL atau VITE_SUPABASE_ANON_KEY belum diatur di Environment Variables.'
+      );
+    }
+    return supabase;
+  };
 
-  const loadChatRooms = async () => {
-    const response = await fetch(`${apiBase}/api/chat/rooms`, { headers: getAuthHeaders() });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.error || 'Gagal mengambil riwayat chat.');
-    setChatRooms(data.rooms || []);
-    return data.rooms || [];
+  // Pulihkan sesi user dari sessionStorage dan verifikasi ke tabel public.users
+  useEffect(() => {
+    const savedRaw = sessionStorage.getItem(SESSION_USER_KEY);
+    if (!savedRaw || !supabase) return;
+
+    try {
+      const savedUser = JSON.parse(savedRaw);
+      if (!savedUser?.id) return;
+
+      supabase
+        .from('users')
+        .select('id, name, email, role, created_at')
+        .eq('id', savedUser.id)
+        .single()
+        .then(({ data, error }) => {
+          if (error || !data) {
+            sessionStorage.removeItem(SESSION_USER_KEY);
+            return;
+          }
+          setAuthUser(data);
+          setUserRole(data.role);
+          setLoginForm((current) => ({ ...current, email: data.email }));
+          setIsLoggedIn(true);
+        });
+    } catch {
+      sessionStorage.removeItem(SESSION_USER_KEY);
+    }
+  }, []);
+
+  // Muat data tps_locations dan reports dari Supabase saat login
+  const loadTpsAndReports = async () => {
+    const client = ensureSupabase();
+
+    const { data: tpsData, error: tpsError } = await client
+      .from('tps_locations')
+      .select('id, name, floor, building, description, types, percentage, status, updated_at')
+      .order('id', { ascending: true });
+
+    if (tpsError) throw tpsError;
+    const list = tpsData || [];
+    setTpsList(list);
+
+    if (list.length > 0) {
+      setReportForm((prev) => ({
+        ...prev,
+        tps_id: prev.tps_id ?? list[0].id,
+        location_name: prev.location_name || list[0].name
+      }));
+    }
+
+    const { data: repData, error: repError } = await client
+      .from('reports')
+      .select('id, code, user_id, tps_id, location_name, waste_type, status, proof_image, created_at')
+      .order('created_at', { ascending: false });
+
+    if (repError) throw repError;
+    setRecentReports(repData || []);
+  };
+
+  useEffect(() => {
+    if (!isLoggedIn || !authUser?.id) return;
+    loadTpsAndReports().catch((err) => {
+      console.error('Gagal memuat data TPS / laporan:', err);
+    });
+  }, [isLoggedIn, authUser?.id]);
+
+  // Muat daftar ruang chat dari tabel chat_rooms
+  const loadChatRooms = async (userId = authUser?.id) => {
+    const client = ensureSupabase();
+    if (!userId) return [];
+
+    const { data, error } = await client
+      .from('chat_rooms')
+      .select('id, user_id, title, created_at, updated_at')
+      .eq('user_id', userId)
+      .order('updated_at', { ascending: false });
+
+    if (error) throw new Error(error.message || 'Gagal mengambil riwayat chat.');
+    const rooms = data || [];
+    setChatRooms(rooms);
+    return rooms;
   };
 
   const createNewChat = async () => {
     try {
+      const client = ensureSupabase();
+      if (!authUser?.id) throw new Error('Sesi pengguna tidak ditemukan.');
+
       setIsChatLoading(true);
-      const response = await fetch(`${apiBase}/api/chat/rooms`, {
-        method: 'POST',
-        headers: getAuthHeaders(),
-        body: JSON.stringify({ title: 'Percakapan baru' })
-      });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(data.error || 'Gagal membuat percakapan baru.');
-      setChatRooms((prev) => [data.room, ...prev]);
-      setActiveChatRoomId(data.room.id);
+      const { data, error } = await client
+        .from('chat_rooms')
+        .insert({
+          user_id: authUser.id,
+          title: 'Percakapan baru'
+        })
+        .select('id, user_id, title, created_at, updated_at')
+        .single();
+
+      if (error) throw new Error(error.message || 'Gagal membuat percakapan baru.');
+
+      setChatRooms((prev) => [data, ...prev]);
+      setActiveChatRoomId(data.id);
       setChatMessages([]);
       setChatInput('');
     } catch (error) {
@@ -140,14 +228,18 @@ export default function App() {
 
   const openChatRoom = async (roomId) => {
     try {
+      const client = ensureSupabase();
       setIsChatLoading(true);
       setActiveChatRoomId(roomId);
-      const response = await fetch(`${apiBase}/api/chat/rooms/${roomId}/messages`, {
-        headers: getAuthHeaders()
-      });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(data.error || 'Gagal membuka percakapan.');
-      setChatMessages(data.messages || []);
+
+      const { data, error } = await client
+        .from('chat_messages')
+        .select('id, room_id, role, content, created_at')
+        .eq('room_id', roomId)
+        .order('created_at', { ascending: true });
+
+      if (error) throw new Error(error.message || 'Gagal membuka percakapan.');
+      setChatMessages(data || []);
       setChatInput('');
     } catch (error) {
       setChatMessages([]);
@@ -160,12 +252,13 @@ export default function App() {
   const deleteChatRoom = async (roomId) => {
     if (!window.confirm('Hapus percakapan ini beserta seluruh pesannya?')) return;
     try {
-      const response = await fetch(`${apiBase}/api/chat/rooms/${roomId}`, {
-        method: 'DELETE',
-        headers: getAuthHeaders()
-      });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(data.error || 'Gagal menghapus percakapan.');
+      const client = ensureSupabase();
+
+      await client.from('chat_messages').delete().eq('room_id', roomId);
+      const { error } = await client.from('chat_rooms').delete().eq('id', roomId);
+
+      if (error) throw new Error(error.message || 'Gagal menghapus percakapan.');
+
       setChatRooms((prev) => prev.filter((room) => room.id !== roomId));
       if (activeChatRoomId === roomId) {
         setActiveChatRoomId(null);
@@ -179,55 +272,111 @@ export default function App() {
   useEffect(() => {
     if (!isLoggedIn || !authUser?.id) return;
     let cancelled = false;
+
     (async () => {
       try {
-        const response = await fetch(`${apiBase}/api/chat/rooms`, { headers: getAuthHeaders() });
-        const data = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(data.error || 'Gagal mengambil riwayat chat.');
-        if (!cancelled) {
-          const rooms = data.rooms || [];
-          setChatRooms(rooms);
-          if (rooms.length > 0) {
-            setActiveChatRoomId(rooms[0].id);
-            const messagesResponse = await fetch(`${apiBase}/api/chat/rooms/${rooms[0].id}/messages`, {
-              headers: getAuthHeaders()
-            });
-            const messagesData = await messagesResponse.json().catch(() => ({}));
-            if (!messagesResponse.ok) throw new Error(messagesData.error || 'Gagal memuat percakapan terakhir.');
-            if (!cancelled) setChatMessages(messagesData.messages || []);
-          } else {
-            setActiveChatRoomId(null);
-            setChatMessages([]);
-          }
+        const rooms = await loadChatRooms(authUser.id);
+        if (cancelled) return;
+        if (rooms.length > 0) {
+          setActiveChatRoomId(rooms[0].id);
+          const client = ensureSupabase();
+          const { data: msgs, error } = await client
+            .from('chat_messages')
+            .select('id, room_id, role, content, created_at')
+            .eq('room_id', rooms[0].id)
+            .order('created_at', { ascending: true });
+          if (error) throw error;
+          if (!cancelled) setChatMessages(msgs || []);
+        } else {
+          setActiveChatRoomId(null);
+          setChatMessages([]);
         }
       } catch (error) {
         console.error('Gagal memuat riwayat Tanya Al Pilah:', error);
       }
     })();
-    return () => { cancelled = true; };
+
+    return () => {
+      cancelled = true;
+    };
   }, [isLoggedIn, authUser?.id]);
 
+  // Autentikasi ke tabel public.users (role: 'guru' | 'petugas')
   const handleLoginSubmit = async (e) => {
-    e.preventDefault(); setAuthError(''); setAuthLoading(true);
+    e.preventDefault();
+    setAuthError('');
+    setAuthLoading(true);
+
     try {
-      const endpoint = authMode === 'register' ? '/api/auth/register' : '/api/auth/login';
-      const payload = authMode === 'register'
-        ? { name: registerName, email: loginForm.email, password: loginForm.password, role: loginForm.role }
-        : { email: loginForm.email, password: loginForm.password };
-      const response = await fetch(`http://localhost:3001${endpoint}`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || 'Autentikasi gagal.');
-      sessionStorage.setItem('pilahyuk_token', data.token);
-      setAuthUser(data.user); setUserRole(data.user.role); setIsLoggedIn(true);
-      if (data.user.role === 'petugas' && activeTab === 'lapor') setActiveTab('beranda');
-    } catch (error) { setAuthError(error.message || 'Tidak dapat menghubungi server.'); }
-    finally { setAuthLoading(false); }
+      const client = ensureSupabase();
+      const cleanEmail = loginForm.email.trim().toLowerCase();
+
+      if (authMode === 'register') {
+        const cleanName = registerName.trim();
+        if (!cleanName) throw new Error('Nama lengkap wajib diisi.');
+
+        const { data, error } = await client
+          .from('users')
+          .insert({
+            name: cleanName,
+            email: cleanEmail,
+            password_hash: loginForm.password,
+            role: loginForm.role
+          })
+          .select('id, name, email, role, created_at')
+          .single();
+
+        if (error) {
+          throw new Error(
+            error.code === '23505'
+              ? 'Email sudah terdaftar. Silakan masuk.'
+              : error.message || 'Registrasi gagal.'
+          );
+        }
+
+        sessionStorage.setItem(SESSION_USER_KEY, JSON.stringify(data));
+        setAuthUser(data);
+        setUserRole(data.role);
+        setIsLoggedIn(true);
+        if (data.role === 'petugas' && activeTab === 'lapor') setActiveTab('beranda');
+      } else {
+        const { data, error } = await client
+          .from('users')
+          .select('id, name, email, password_hash, role, created_at')
+          .eq('email', cleanEmail)
+          .single();
+
+        if (error || !data) {
+          throw new Error('Email atau kata sandi tidak ditemukan.');
+        }
+
+        if (data.password_hash !== loginForm.password) {
+          throw new Error('Kata sandi salah.');
+        }
+
+        const safeUser = {
+          id: data.id,
+          name: data.name,
+          email: data.email,
+          role: data.role,
+          created_at: data.created_at
+        };
+
+        sessionStorage.setItem(SESSION_USER_KEY, JSON.stringify(safeUser));
+        setAuthUser(safeUser);
+        setUserRole(safeUser.role);
+        setIsLoggedIn(true);
+        if (safeUser.role === 'petugas' && activeTab === 'lapor') setActiveTab('beranda');
+      }
+    } catch (error) {
+      setAuthError(error.message || 'Tidak dapat menghubungi Supabase.');
+    } finally {
+      setAuthLoading(false);
+    }
   };
 
   const handleLogout = () => {
-    sessionStorage.removeItem('pilahyuk_token');
+    sessionStorage.removeItem(SESSION_USER_KEY);
     setAuthUser(null);
     setIsLoggedIn(false);
     setChatRooms([]);
@@ -238,162 +387,311 @@ export default function App() {
     setLoginForm({ email: '', password: '', role: 'guru' });
   };
 
-  // CRUD TPS
+  // CRUD Titik TPS pada tabel tps_locations
   const handleOpenAddTps = () => {
     setEditingTps(null);
-    setTpsForm({ name: '', floor: 'Lantai 1', building: 'Gedung Utama', desc: '', types: 'Organik & Anorganik', percentage: 15, status: 'Tersedia' });
+    setTpsForm({
+      name: '',
+      floor: 'Lantai 1',
+      building: 'Gedung Utama',
+      description: '',
+      types: 'Organik & Anorganik',
+      percentage: 15,
+      status: 'Tersedia'
+    });
     setShowTpsModal(true);
   };
 
   const handleOpenEditTps = (tps) => {
     setEditingTps(tps);
-    setTpsForm({ name: tps.name, floor: tps.floor, building: tps.building, desc: tps.desc, types: tps.types, percentage: tps.percentage, status: tps.status });
+    setTpsForm({
+      name: tps.name,
+      floor: tps.floor,
+      building: tps.building,
+      description: tps.description || '',
+      types: tps.types || 'Organik & Anorganik',
+      percentage: Number(tps.percentage || 0),
+      status: tps.status || 'Tersedia'
+    });
     setShowTpsModal(true);
   };
 
-  const handleSaveTps = (e) => {
+  const handleSaveTps = async (e) => {
     e.preventDefault();
-    if (editingTps) {
-      setTpsList(prev => prev.map(item => item.id === editingTps.id ? { 
-        ...item, 
-        ...tpsForm, 
-        status: tpsForm.percentage >= 80 ? 'Penuh' : 'Tersedia' 
-      } : item));
-    } else {
-      setTpsList([{ 
-        id: Date.now(), 
-        ...tpsForm, 
-        status: tpsForm.percentage >= 80 ? 'Penuh' : 'Tersedia' 
-      }, ...tpsList]);
+    try {
+      const client = ensureSupabase();
+      const pct = Math.max(0, Math.min(100, Number(tpsForm.percentage || 0)));
+      const nextStatus = pct >= 80 ? 'Penuh' : 'Tersedia';
+
+      if (editingTps) {
+        const { data, error } = await client
+          .from('tps_locations')
+          .update({
+            name: tpsForm.name,
+            floor: tpsForm.floor,
+            building: tpsForm.building,
+            description: tpsForm.description,
+            types: tpsForm.types,
+            percentage: pct,
+            status: nextStatus,
+            updated_at: new Date().toISOString()
+          })
+          .eq('id', editingTps.id)
+          .select('id, name, floor, building, description, types, percentage, status, updated_at')
+          .single();
+
+        if (error) throw error;
+        setTpsList((prev) => prev.map((item) => (item.id === editingTps.id ? data : item)));
+      } else {
+        const { data, error } = await client
+          .from('tps_locations')
+          .insert({
+            name: tpsForm.name,
+            floor: tpsForm.floor,
+            building: tpsForm.building,
+            description: tpsForm.description,
+            types: tpsForm.types,
+            percentage: pct,
+            status: nextStatus,
+            updated_at: new Date().toISOString()
+          })
+          .select('id, name, floor, building, description, types, percentage, status, updated_at')
+          .single();
+
+        if (error) throw error;
+        setTpsList((prev) => [...prev, data]);
+      }
+
+      setShowTpsModal(false);
+    } catch (error) {
+      alert(`Gagal menyimpan TPS: ${error.message}`);
     }
-    setShowTpsModal(false);
   };
 
-  const handleDeleteTps = (id) => {
-    if (window.confirm("Yakin ingin menghapus titik TPS ini?")) {
-      setTpsList(prev => prev.filter(item => item.id !== id));
+  const handleDeleteTps = async (id) => {
+    if (!window.confirm('Yakin ingin menghapus titik TPS ini?')) return;
+    try {
+      const client = ensureSupabase();
+      const { error } = await client.from('tps_locations').delete().eq('id', id);
+      if (error) throw error;
+      setTpsList((prev) => prev.filter((item) => item.id !== id));
+    } catch (error) {
+      alert(`Gagal menghapus TPS: ${error.message}`);
     }
   };
 
-  // INTEGRASI UTAMA: Saat Petugas Menyelesaikan Tugas & Unggah Bukti, TPS Otomatis Jadi 0% (Dikosongkan)
-  const handleSubmitProof = (e) => {
+  // Petugas menyelesaikan tugas -> update reports, cleaning_records, & tps_locations (0%)
+  const handleSubmitProof = async (e) => {
     e.preventDefault();
-    if (!proofImage && !selectedTask?.proof) {
-      alert("Harap unggah bukti foto live pembersihan!");
+    if (!proofImage && !selectedTask?.proof_image) {
+      alert('Harap unggah bukti foto live pembersihan!');
       return;
     }
 
-    // 1. Ubah status laporan menjadi Selesai
-    setRecentReports(prev => prev.map(rep => {
-      if (rep.id === selectedTask.id) {
-        return { 
-          ...rep, 
-          status: 'Selesai (Normal)', 
-          proof: proofImage || 'https://images.unsplash.com/photo-1532996122724-e3c3fa9a0d35?auto=format&fit=crop&w=300&q=80' 
-        };
-      }
-      return rep;
-    }));
+    try {
+      const client = ensureSupabase();
+      const evidence =
+        proofImage ||
+        'https://images.unsplash.com/photo-1532996122724-e3c3fa9a0d35?auto=format&fit=crop&w=300&q=80';
 
-    // 2. Update kapasitas TPS yang sesuai di tpsList menjadi 0% dan status 'Tersedia' (Kosong)
-    setTpsList(prev => prev.map(tps => {
-      if (tps.name === selectedTask.location || selectedTask.location.includes(tps.name) || tps.name.includes(selectedTask.location)) {
-        return { ...tps, percentage: 0, status: 'Tersedia' };
-      }
-      return tps;
-    }));
+      const { data: updatedReport, error: repError } = await client
+        .from('reports')
+        .update({
+          status: 'Selesai (Normal)',
+          proof_image: evidence
+        })
+        .eq('id', selectedTask.id)
+        .select('id, code, user_id, tps_id, location_name, waste_type, status, proof_image, created_at')
+        .single();
 
-    setCompletedCount(prev => prev + 1);
-    setSelectedTask(null);
-    setProofImage(null);
+      if (repError) throw repError;
+
+      const targetTps = tpsList.find(
+        (tps) =>
+          tps.id === selectedTask.tps_id ||
+          tps.name === selectedTask.location_name
+      );
+
+      if (targetTps) {
+        const { error: tpsError } = await client
+          .from('tps_locations')
+          .update({
+            percentage: 0,
+            status: 'Tersedia',
+            updated_at: new Date().toISOString()
+          })
+          .eq('id', targetTps.id);
+
+        if (tpsError) throw tpsError;
+
+        setTpsList((prev) =>
+          prev.map((tps) =>
+            tps.id === targetTps.id
+              ? { ...tps, percentage: 0, status: 'Tersedia' }
+              : tps
+          )
+        );
+      }
+
+      await client.from('cleaning_records').insert({
+        officer_id: authUser?.id || null,
+        location_id: targetTps?.id || selectedTask.tps_id || null,
+        notes: `Pembersihan laporan #${selectedTask.code}`,
+        evidence_url: evidence,
+        status: 'completed'
+      });
+
+      setRecentReports((prev) =>
+        prev.map((rep) => (rep.id === selectedTask.id ? updatedReport : rep))
+      );
+      setCompletedCount((prev) => prev + 1);
+      setSelectedTask(null);
+      setProofImage(null);
+    } catch (error) {
+      alert(`Gagal menyimpan bukti pembersihan: ${error.message}`);
+    }
   };
 
+  // Simpan pesan ke tabel chat_messages (role: 'user' | 'assistant', content)
   const handleSendToBackend = async (textToSend) => {
     const query = (textToSend || chatInput).trim();
     if (!query || isAiLoading) return;
 
-    if (!sessionStorage.getItem('pilahyuk_token')) {
+    if (!authUser?.id) {
       alert('Sesi login tidak ditemukan. Silakan login kembali.');
       return;
     }
 
-    const userMsg = {
-      sender: 'user',
-      text: query,
-      time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-    };
-    setChatMessages((prev) => [...prev, userMsg]);
     if (!textToSend) setChatInput('');
     setIsAiLoading(true);
 
     try {
+      const client = ensureSupabase();
       let roomId = activeChatRoomId;
+
       if (!roomId) {
-        const roomResponse = await fetch(`${apiBase}/api/chat/rooms`, {
-          method: 'POST',
-          headers: getAuthHeaders(),
-          body: JSON.stringify({ title: query.slice(0, 60) || 'Percakapan baru' })
-        });
-        const roomData = await roomResponse.json().catch(() => ({}));
-        if (!roomResponse.ok) throw new Error(roomData.error || 'Gagal membuat ruang percakapan.');
-        roomId = roomData.room.id;
+        const { data: roomData, error: roomError } = await client
+          .from('chat_rooms')
+          .insert({
+            user_id: authUser.id,
+            title: query.slice(0, 60) || 'Percakapan baru'
+          })
+          .select('id, user_id, title, created_at, updated_at')
+          .single();
+
+        if (roomError) throw new Error(roomError.message || 'Gagal membuat ruang percakapan.');
+        roomId = roomData.id;
         setActiveChatRoomId(roomId);
-        setChatRooms((prev) => [roomData.room, ...prev]);
+        setChatRooms((prev) => [roomData, ...prev]);
       }
 
-      const response = await fetch(`${apiBase}/api/chat`, {
-        method: 'POST',
-        headers: getAuthHeaders(),
-        body: JSON.stringify({ message: query, roomId })
-      });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(data.error || `Backend mengembalikan HTTP ${response.status}.`);
+      const { data: userRow, error: userMsgError } = await client
+        .from('chat_messages')
+        .insert({
+          room_id: roomId,
+          role: 'user',
+          content: query
+        })
+        .select('id, room_id, role, content, created_at')
+        .single();
 
-      setChatMessages((prev) => [...prev, {
-        sender: 'ai',
-        text: data.reply || 'Maaf, Al Pilah tidak memberikan respons.',
-        time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-      }]);
-      await loadChatRooms();
+      if (userMsgError) throw new Error(userMsgError.message);
+      setChatMessages((prev) => [...prev, userRow]);
+
+      const assistantReply =
+        'Pertanyaan Anda mengenai pemilahan sampah, kompos, atau daur ulang sudah tersimpan ke riwayat chat Supabase. Hubungkan endpoint AI/Groq Anda untuk menghasilkan balasan otomatis.';
+
+      const { data: aiRow, error: aiMsgError } = await client
+        .from('chat_messages')
+        .insert({
+          room_id: roomId,
+          role: 'assistant',
+          content: assistantReply
+        })
+        .select('id, room_id, role, content, created_at')
+        .single();
+
+      if (aiMsgError) throw new Error(aiMsgError.message);
+      setChatMessages((prev) => [...prev, aiRow]);
+
+      await client
+        .from('chat_rooms')
+        .update({ updated_at: new Date().toISOString() })
+        .eq('id', roomId);
+
+      await loadChatRooms(authUser.id);
     } catch (error) {
-      console.error('Error:', error);
-      setChatMessages((prev) => [...prev, {
-        sender: 'ai',
-        text: error instanceof TypeError
-          ? '⚠️ Tidak dapat menjangkau backend. Pastikan terminal backend menjalankan `npm start` pada port 3001.'
-          : `⚠️ AI Helper gagal: ${error.message}`,
-        time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-      }]);
+      console.error('Error chat:', error);
+      setChatMessages((prev) => [
+        ...prev,
+        {
+          id: `err-${Date.now()}`,
+          role: 'assistant',
+          content: `⚠️ Gagal menyimpan chat ke Supabase: ${error.message}`,
+          created_at: new Date().toISOString()
+        }
+      ]);
     } finally {
       setIsAiLoading(false);
     }
   };
 
-  const handleReportSubmit = (e) => {
+  // Guru mengirim laporan ke tabel reports & menaikkan persentase tps_locations menjadi 90%
+  const handleReportSubmit = async (e) => {
     e.preventDefault();
     if (userRole === 'petugas') return;
 
-    setShowReportSuccess(true);
-    const newRep = {
-      id: Date.now(),
-      code: 'LP-' + Math.floor(1000 + Math.random() * 9000),
-      location: reportForm.location,
-      time: 'Baru saja',
-      status: 'Menunggu',
-      type: `${reportForm.type} (${reportForm.condition})`,
-      proof: null
-    };
+    try {
+      const client = ensureSupabase();
+      const selectedTps =
+        tpsList.find((t) => t.name === reportForm.location_name) || tpsList[0];
 
-    // Saat Guru melapor, TPS terkait otomatis diset menjadi 90% (Penuh)
-    setTpsList(prev => prev.map(tps => {
-      if (tps.name === reportForm.location) {
-        return { ...tps, percentage: 90, status: 'Penuh' };
+      const code = 'LP-' + Math.floor(1000 + Math.random() * 9000);
+      const wasteLabel = `${reportForm.waste_type} (${reportForm.condition})`;
+
+      const { data: insertedReport, error: repError } = await client
+        .from('reports')
+        .insert({
+          code,
+          user_id: authUser?.id || null,
+          tps_id: selectedTps?.id || null,
+          location_name: selectedTps?.name || reportForm.location_name,
+          waste_type: wasteLabel,
+          status: 'Menunggu',
+          proof_image: null
+        })
+        .select('id, code, user_id, tps_id, location_name, waste_type, status, proof_image, created_at')
+        .single();
+
+      if (repError) throw repError;
+
+      if (selectedTps?.id) {
+        const { error: tpsError } = await client
+          .from('tps_locations')
+          .update({
+            percentage: 90,
+            status: 'Penuh',
+            updated_at: new Date().toISOString()
+          })
+          .eq('id', selectedTps.id);
+
+        if (tpsError) throw tpsError;
+
+        setTpsList((prev) =>
+          prev.map((tps) =>
+            tps.id === selectedTps.id
+              ? { ...tps, percentage: 90, status: 'Penuh' }
+              : tps
+          )
+        );
       }
-      return tps;
-    }));
 
-    setRecentReports([newRep, ...recentReports]);
-    setTimeout(() => setShowReportSuccess(false), 4000);
+      setRecentReports((prev) => [insertedReport, ...prev]);
+      setShowReportSuccess(true);
+      setTimeout(() => setShowReportSuccess(false), 4000);
+    } catch (error) {
+      alert(`Gagal mengirim laporan: ${error.message}`);
+    }
   };
 
   if (!isLoggedIn) {
@@ -409,38 +707,58 @@ export default function App() {
           </div>
 
           <form onSubmit={handleLoginSubmit} className="space-y-4">
-            {authMode === 'register' && <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1.5">Nama lengkap</label>
-              <input type="text" required minLength={2} maxLength={100} placeholder="Nama lengkap" value={registerName}
-                onChange={(e) => setRegisterName(e.target.value)}
-                className="w-full bg-slate-50 border border-slate-200 rounded-2xl px-4 py-3 text-xs text-slate-800 focus:outline-none focus:border-emerald-600" />
-            </div>}
-            {authMode === 'register' && <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1.5">Pilih Peran (Role)</label>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setLoginForm({ ...loginForm, role: 'guru' })}
-                  className={`py-2.5 px-3 rounded-2xl text-xs font-extrabold border transition ${loginForm.role === 'guru' ? 'bg-emerald-700 text-white border-emerald-700 shadow-sm' : 'bg-slate-50 text-slate-600 border-slate-200'}`}
-                >
-                  Guru / Pengajar
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setLoginForm({ ...loginForm, role: 'petugas' })}
-                  className={`py-2.5 px-3 rounded-2xl text-xs font-extrabold border transition ${loginForm.role === 'petugas' ? 'bg-emerald-700 text-white border-emerald-700 shadow-sm' : 'bg-slate-50 text-slate-600 border-slate-200'}`}
-                >
-                  Petugas Kebersihan
-                </button>
+            {authMode === 'register' && (
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">Nama lengkap</label>
+                <input
+                  type="text"
+                  required
+                  minLength={2}
+                  maxLength={100}
+                  placeholder="Nama lengkap"
+                  value={registerName}
+                  onChange={(e) => setRegisterName(e.target.value)}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-2xl px-4 py-3 text-xs text-slate-800 focus:outline-none focus:border-emerald-600"
+                />
               </div>
-            </div>}
+            )}
+
+            {authMode === 'register' && (
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">Pilih Peran (Role)</label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setLoginForm({ ...loginForm, role: 'guru' })}
+                    className={`py-2.5 px-3 rounded-2xl text-xs font-extrabold border transition ${
+                      loginForm.role === 'guru'
+                        ? 'bg-emerald-700 text-white border-emerald-700 shadow-sm'
+                        : 'bg-slate-50 text-slate-600 border-slate-200'
+                    }`}
+                  >
+                    Guru / Pengajar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLoginForm({ ...loginForm, role: 'petugas' })}
+                    className={`py-2.5 px-3 rounded-2xl text-xs font-extrabold border transition ${
+                      loginForm.role === 'petugas'
+                        ? 'bg-emerald-700 text-white border-emerald-700 shadow-sm'
+                        : 'bg-slate-50 text-slate-600 border-slate-200'
+                    }`}
+                  >
+                    Petugas Kebersihan
+                  </button>
+                </div>
+              </div>
+            )}
 
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1.5">Email Sekolah</label>
               <div className="relative">
                 <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
-                <input 
-                  type="email" 
+                <input
+                  type="email"
                   required
                   placeholder="nama@sekolah.sch.id"
                   value={loginForm.email}
@@ -454,8 +772,8 @@ export default function App() {
               <label className="block text-xs font-bold text-slate-700 mb-1.5">Kata Sandi</label>
               <div className="relative">
                 <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
-                <input 
-                  type="password" 
+                <input
+                  type="password"
                   required
                   placeholder={authMode === 'register' ? 'Minimal 8 karakter' : 'Masukkan kata sandi'}
                   minLength={authMode === 'register' ? 8 : undefined}
@@ -466,14 +784,29 @@ export default function App() {
               </div>
             </div>
 
-            {authError && <p role="alert" className="text-xs text-red-700 bg-red-50 border border-red-100 rounded-xl p-3">{authError}</p>}
-            <button type="submit" disabled={authLoading}
-              className="w-full bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white font-bold py-3.5 rounded-2xl shadow-md transition text-xs uppercase tracking-wider mt-2">
+            {authError && (
+              <p role="alert" className="text-xs text-red-700 bg-red-50 border border-red-100 rounded-xl p-3">
+                {authError}
+              </p>
+            )}
+
+            <button
+              type="submit"
+              disabled={authLoading}
+              className="w-full bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white font-bold py-3.5 rounded-2xl shadow-md transition text-xs uppercase tracking-wider mt-2"
+            >
               {authLoading ? 'Memproses...' : authMode === 'register' ? 'Buat Akun' : 'Masuk Aplikasi'}
             </button>
           </form>
-          <button type="button" onClick={() => { setAuthMode(authMode === 'login' ? 'register' : 'login'); setAuthError(''); }}
-            className="w-full text-xs font-bold text-emerald-700 hover:text-emerald-900">
+
+          <button
+            type="button"
+            onClick={() => {
+              setAuthMode(authMode === 'login' ? 'register' : 'login');
+              setAuthError('');
+            }}
+            className="w-full text-xs font-bold text-emerald-700 hover:text-emerald-900"
+          >
             {authMode === 'login' ? 'Belum punya akun? Daftar sekarang' : 'Sudah punya akun? Masuk'}
           </button>
 
@@ -490,7 +823,6 @@ export default function App() {
   return (
     <div className="flex justify-center bg-slate-200 min-h-screen">
       <div className="w-full max-w-md bg-slate-50 min-h-screen flex flex-col justify-between shadow-2xl relative overflow-hidden font-sans">
-        
         {/* TOP HEADER */}
         <header className="bg-white px-5 pt-4 pb-3 border-b border-slate-100 flex justify-between items-center sticky top-0 z-30 shadow-xs">
           <div className="flex items-center space-x-2.5">
@@ -499,12 +831,14 @@ export default function App() {
             </div>
             <div>
               <h1 className="font-extrabold text-emerald-700 text-base tracking-tight leading-none">PILAHYUK!</h1>
-              <p className="text-[10px] text-slate-400 font-semibold mt-0.5">Role: {userRole === 'guru' ? 'Guru / Pengajar' : 'Petugas Lapangan'}</p>
+              <p className="text-[10px] text-slate-400 font-semibold mt-0.5">
+                Role: {userRole === 'guru' ? 'Guru / Pengajar' : 'Petugas Lapangan'}
+              </p>
             </div>
           </div>
           <div className="flex items-center space-x-2.5">
-            <button 
-              onClick={() => alert("Tidak ada notifikasi baru saat ini.")}
+            <button
+              onClick={() => alert('Tidak ada notifikasi baru saat ini.')}
               title="Notifikasi"
               className="w-9 h-9 bg-slate-100 text-slate-600 rounded-full flex items-center justify-center hover:bg-slate-200 transition shadow-xs relative"
             >
@@ -512,14 +846,14 @@ export default function App() {
               <span className="absolute top-2 right-2 w-2 h-2 bg-rose-600 rounded-full"></span>
             </button>
 
-            <button 
+            <button
               onClick={() => setShowProfileModal(true)}
               title="Profil Pengguna"
               className="focus:outline-none transform hover:scale-105 transition"
             >
-              <img 
-                src="https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=150&q=80" 
-                alt="Profile" 
+              <img
+                src="https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=150&q=80"
+                alt="Profile"
                 className="w-9 h-9 rounded-full object-cover border-2 border-emerald-500 shadow-xs"
               />
             </button>
@@ -532,9 +866,10 @@ export default function App() {
             <div className="w-full max-w-sm bg-white rounded-3xl shadow-2xl p-6 space-y-4 border border-slate-100 max-h-[90vh] overflow-y-auto">
               <div className="flex justify-between items-center border-b border-slate-100 pb-3">
                 <h3 className="font-extrabold text-slate-800 text-sm flex items-center gap-2">
-                  <MapPin className="w-4 h-4 text-emerald-600" /> {editingTps ? 'Edit Titik TPS' : 'Tambah Titik TPS Baru'}
+                  <MapPin className="w-4 h-4 text-emerald-600" />{' '}
+                  {editingTps ? 'Edit Titik TPS' : 'Tambah Titik TPS Baru'}
                 </h3>
-                <button 
+                <button
                   onClick={() => setShowTpsModal(false)}
                   className="w-8 h-8 bg-slate-100 text-slate-500 rounded-full flex items-center justify-center hover:bg-slate-200 transition"
                 >
@@ -545,8 +880,8 @@ export default function App() {
               <form onSubmit={handleSaveTps} className="space-y-3">
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">Nama Lokasi TPS</label>
-                  <input 
-                    type="text" 
+                  <input
+                    type="text"
                     required
                     placeholder="Contoh: TPS 04 - Depan Aula"
                     value={tpsForm.name}
@@ -570,8 +905,8 @@ export default function App() {
                   </div>
                   <div>
                     <label className="block text-xs font-bold text-slate-700 mb-1">Gedung / Zona</label>
-                    <input 
-                      type="text" 
+                    <input
+                      type="text"
                       required
                       placeholder="Gedung Utama"
                       value={tpsForm.building}
@@ -583,12 +918,12 @@ export default function App() {
 
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">Patokan / Deskripsi Lokasi</label>
-                  <textarea 
+                  <textarea
                     rows="2"
                     required
                     placeholder="Patokan spesifik..."
-                    value={tpsForm.desc}
-                    onChange={(e) => setTpsForm({ ...tpsForm, desc: e.target.value })}
+                    value={tpsForm.description}
+                    onChange={(e) => setTpsForm({ ...tpsForm, description: e.target.value })}
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs text-slate-800 focus:outline-none resize-none"
                   ></textarea>
                 </div>
@@ -596,9 +931,10 @@ export default function App() {
                 <div className="grid grid-cols-2 gap-2">
                   <div>
                     <label className="block text-xs font-bold text-slate-700 mb-1">Kapasitas (%)</label>
-                    <input 
-                      type="number" 
-                      min="0" max="100"
+                    <input
+                      type="number"
+                      min="0"
+                      max="100"
                       value={tpsForm.percentage}
                       onChange={(e) => setTpsForm({ ...tpsForm, percentage: Number(e.target.value) })}
                       className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs text-slate-800 focus:outline-none"
@@ -617,7 +953,7 @@ export default function App() {
                   </div>
                 </div>
 
-                <button 
+                <button
                   type="submit"
                   className="w-full bg-emerald-700 hover:bg-emerald-800 text-white font-bold py-3 rounded-xl transition text-xs uppercase tracking-wider shadow-md mt-2"
                 >
@@ -636,8 +972,11 @@ export default function App() {
                 <h3 className="font-extrabold text-slate-800 text-sm flex items-center gap-2">
                   <Camera className="w-4 h-4 text-emerald-600" /> Bukti Live Pembersihan
                 </h3>
-                <button 
-                  onClick={() => { setSelectedTask(null); setProofImage(null); }}
+                <button
+                  onClick={() => {
+                    setSelectedTask(null);
+                    setProofImage(null);
+                  }}
                   className="w-8 h-8 bg-slate-100 text-slate-500 rounded-full flex items-center justify-center hover:bg-slate-200 transition"
                 >
                   <X className="w-4 h-4" />
@@ -645,7 +984,9 @@ export default function App() {
               </div>
 
               <p className="text-xs text-slate-500">
-                Lokasi: <span className="font-bold text-slate-800">{selectedTask.location}</span>. Unggah atau ambil foto kondisi tempat sampah yang sudah bersih untuk mengosongkan TPS ini menjadi 0%.
+                Lokasi:{' '}
+                <span className="font-bold text-slate-800">{selectedTask.location_name}</span>.
+                Unggah atau ambil foto kondisi tempat sampah yang sudah bersih untuk mengosongkan TPS ini menjadi 0%.
               </p>
 
               <form onSubmit={handleSubmitProof} className="space-y-4">
@@ -653,8 +994,8 @@ export default function App() {
                   {proofImage ? (
                     <div className="relative">
                       <img src={proofImage} alt="Preview Bukti" className="w-full h-36 object-cover rounded-xl" />
-                      <button 
-                        type="button" 
+                      <button
+                        type="button"
                         onClick={() => setProofImage(null)}
                         className="absolute top-2 right-2 bg-rose-600 text-white p-1 rounded-full text-xs"
                       >
@@ -665,11 +1006,11 @@ export default function App() {
                     <div className="py-4 space-y-2">
                       <Camera className="w-8 h-8 text-emerald-600 mx-auto animate-bounce" />
                       <p className="text-xs text-slate-600 font-bold">Ambil Foto / Unggah Bukti Live</p>
-                      <input 
-                        type="file" 
+                      <input
+                        type="file"
                         accept="image/*"
                         onChange={(e) => {
-                          const file = e.target.files[0];
+                          const file = e.target.files?.[0];
                           if (file) {
                             setProofImage(URL.createObjectURL(file));
                           }
@@ -680,7 +1021,7 @@ export default function App() {
                   )}
                 </div>
 
-                <button 
+                <button
                   type="submit"
                   className="w-full bg-emerald-700 hover:bg-emerald-800 text-white font-bold py-3.5 rounded-2xl transition flex items-center justify-center space-x-2 text-xs uppercase tracking-wider shadow-md"
                 >
@@ -700,7 +1041,7 @@ export default function App() {
                 <h3 className="font-extrabold text-slate-800 text-sm flex items-center gap-2">
                   <User className="w-4 h-4 text-emerald-600" /> Profil Pengguna
                 </h3>
-                <button 
+                <button
                   onClick={() => setShowProfileModal(false)}
                   className="w-8 h-8 bg-slate-100 text-slate-500 rounded-full flex items-center justify-center hover:bg-slate-200 transition"
                 >
@@ -709,16 +1050,21 @@ export default function App() {
               </div>
 
               <div className="text-center space-y-2 py-2">
-                <img 
-                  src="https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=150&q=80" 
-                  alt="Profile" 
+                <img
+                  src="https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=150&q=80"
+                  alt="Profile"
                   className="w-20 h-20 rounded-full object-cover mx-auto border-4 border-emerald-500 shadow-md"
                 />
                 <div>
                   <h4 className="font-black text-slate-800 text-base">
-                    {authUser?.name || (loginForm.email ? loginForm.email.split('@')[0].toUpperCase() : 'PENGGUNA')}
+                    {authUser?.name ||
+                      (loginForm.email
+                        ? loginForm.email.split('@')[0].toUpperCase()
+                        : 'PENGGUNA')}
                   </h4>
-                  <p className="text-xs text-slate-400 font-medium">{loginForm.email || 'nama@sekolah.sch.id'}</p>
+                  <p className="text-xs text-slate-400 font-medium">
+                    {authUser?.email || loginForm.email || 'nama@sekolah.sch.id'}
+                  </p>
                 </div>
                 <div className="inline-block bg-emerald-100 text-emerald-800 text-xs font-extrabold px-3 py-1 rounded-full uppercase tracking-wider">
                   Role: {userRole === 'guru' ? 'Guru / Pengajar' : 'Petugas Lapangan'}
@@ -726,8 +1072,8 @@ export default function App() {
               </div>
 
               <div className="space-y-2">
-                <button 
-                  onClick={() => alert("Menu Pengaturan Akun:\nNotifikasi aktif\nShift Kerja Aktif")}
+                <button
+                  onClick={() => alert('Menu Pengaturan Akun:\nNotifikasi aktif\nShift Kerja Aktif')}
                   className="w-full bg-slate-50 hover:bg-slate-100 p-3.5 rounded-2xl border border-slate-200 text-xs font-bold text-slate-700 flex items-center justify-between transition shadow-xs"
                 >
                   <span className="flex items-center gap-2.5">
@@ -736,8 +1082,8 @@ export default function App() {
                   <ChevronRight className="w-4 h-4 text-slate-400" />
                 </button>
 
-                <button 
-                  onClick={() => alert("PILAHYUK! v1.0.0\nSistem Cerdas Pemilahan Sampah Sekolah.")}
+                <button
+                  onClick={() => alert('PILAHYUK! v1.0.0\nSistem Cerdas Pemilahan Sampah Sekolah.')}
                   className="w-full bg-slate-50 hover:bg-slate-100 p-3.5 rounded-2xl border border-slate-200 text-xs font-bold text-slate-700 flex items-center justify-between transition shadow-xs"
                 >
                   <span className="flex items-center gap-2.5">
@@ -747,7 +1093,7 @@ export default function App() {
                 </button>
               </div>
 
-              <button 
+              <button
                 onClick={handleLogout}
                 className="w-full bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold py-3.5 rounded-2xl transition flex items-center justify-center space-x-2 text-xs uppercase tracking-wider border border-rose-200 shadow-xs"
               >
@@ -760,7 +1106,6 @@ export default function App() {
 
         {/* MAIN CONTENT */}
         <main className="flex-1 overflow-y-auto px-4 py-4 pb-28 space-y-4">
-          
           {activeTab === 'beranda' && (
             <div className="space-y-4 animate-fade-in">
               {userRole === 'guru' ? (
@@ -768,12 +1113,20 @@ export default function App() {
                   <div className="bg-white p-5 rounded-3xl shadow-sm border border-slate-200 space-y-3">
                     <div className="flex justify-between items-center">
                       <div className="flex items-center space-x-2">
-                        <span className={`w-2.5 h-2.5 rounded-full ${averageCapacity >= 75 ? 'bg-rose-600 animate-pulse' : 'bg-emerald-600'}`}></span>
+                        <span
+                          className={`w-2.5 h-2.5 rounded-full ${
+                            averageCapacity >= 75 ? 'bg-rose-600 animate-pulse' : 'bg-emerald-600'
+                          }`}
+                        ></span>
                         <h3 className="font-bold text-slate-800 text-sm">Status Kapasitas Hari Ini</h3>
                       </div>
-                      <span className={`font-black text-xs px-3 py-1 rounded-full uppercase tracking-wider ${
-                        capacityStatus === 'SIAGA' ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'
-                      }`}>
+                      <span
+                        className={`font-black text-xs px-3 py-1 rounded-full uppercase tracking-wider ${
+                          capacityStatus === 'SIAGA'
+                            ? 'bg-rose-100 text-rose-700'
+                            : 'bg-emerald-100 text-emerald-700'
+                        }`}
+                      >
                         {capacityStatus}
                       </span>
                     </div>
@@ -782,14 +1135,22 @@ export default function App() {
                       <div className="flex items-baseline space-x-2">
                         <span className="text-4xl font-black text-slate-900">{averageCapacity}%</span>
                       </div>
-                      <p className={`text-xs font-bold mt-1 ${averageCapacity >= 75 ? 'text-rose-600' : 'text-emerald-600'}`}>
-                        {averageCapacity >= 75 ? '⚠️ Kapasitas tinggi: Menunggu tindakan petugas' : '✓ Kapasitas seluruh titik TPS aman & terkendali'}
+                      <p
+                        className={`text-xs font-bold mt-1 ${
+                          averageCapacity >= 75 ? 'text-rose-600' : 'text-emerald-600'
+                        }`}
+                      >
+                        {averageCapacity >= 75
+                          ? '⚠️ Kapasitas tinggi: Menunggu tindakan petugas'
+                          : '✓ Kapasitas seluruh titik TPS aman & terkendali'}
                       </p>
                     </div>
 
                     <div className="w-full bg-slate-100 h-3 rounded-full overflow-hidden">
-                      <div 
-                        className={`h-full rounded-full transition-all duration-500 ${averageCapacity >= 75 ? 'bg-rose-700' : 'bg-emerald-600'}`} 
+                      <div
+                        className={`h-full rounded-full transition-all duration-500 ${
+                          averageCapacity >= 75 ? 'bg-rose-700' : 'bg-emerald-600'
+                        }`}
                         style={{ width: `${averageCapacity}%` }}
                       ></div>
                     </div>
@@ -798,7 +1159,9 @@ export default function App() {
                   <div className="bg-white p-5 rounded-3xl shadow-sm border border-slate-200 space-y-3">
                     <div className="flex justify-between items-center">
                       <h3 className="font-bold text-slate-800 text-sm">Rasio Jenis Sampah</h3>
-                      <span className="text-xs font-bold text-emerald-600 bg-emerald-50 px-2.5 py-1 rounded-full">+14% terpilah baik</span>
+                      <span className="text-xs font-bold text-emerald-600 bg-emerald-50 px-2.5 py-1 rounded-full">
+                        +14% terpilah baik
+                      </span>
                     </div>
 
                     <div className="grid grid-cols-2 gap-4">
@@ -834,18 +1197,36 @@ export default function App() {
 
                     <div className="space-y-2.5">
                       {tpsList.map((tps) => (
-                        <div key={tps.id} className="p-3 bg-slate-50 rounded-2xl border border-slate-100 flex items-center justify-between">
+                        <div
+                          key={tps.id}
+                          className="p-3 bg-slate-50 rounded-2xl border border-slate-100 flex items-center justify-between"
+                        >
                           <div>
                             <div className="flex items-center space-x-2">
                               <h4 className="font-bold text-slate-800 text-xs">{tps.name}</h4>
-                              <span className={`text-[9px] font-bold px-2 py-0.5 rounded-full ${tps.status === 'Penuh' ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'}`}>{tps.status}</span>
+                              <span
+                                className={`text-[9px] font-bold px-2 py-0.5 rounded-full ${
+                                  tps.status === 'Penuh'
+                                    ? 'bg-rose-100 text-rose-700'
+                                    : 'bg-emerald-100 text-emerald-700'
+                                }`}
+                              >
+                                {tps.status}
+                              </span>
                             </div>
-                            <p className="text-[10px] text-slate-400 mt-0.5">{tps.floor} • {tps.building}</p>
+                            <p className="text-[10px] text-slate-400 mt-0.5">
+                              {tps.floor} • {tps.building}
+                            </p>
                           </div>
                           <div className="text-right w-28">
                             <span className="text-xs font-bold text-slate-800">{tps.percentage}%</span>
                             <div className="w-full bg-slate-200 h-2 rounded-full mt-1 overflow-hidden">
-                              <div className={`${tps.percentage >= 75 ? 'bg-rose-700' : 'bg-emerald-600'} h-full rounded-full transition-all duration-300`} style={{ width: `${tps.percentage}%` }}></div>
+                              <div
+                                className={`${
+                                  tps.percentage >= 75 ? 'bg-rose-700' : 'bg-emerald-600'
+                                } h-full rounded-full transition-all duration-300`}
+                                style={{ width: `${tps.percentage}%` }}
+                              ></div>
                             </div>
                           </div>
                         </div>
@@ -854,14 +1235,14 @@ export default function App() {
                   </div>
 
                   <div className="grid grid-cols-2 gap-3 pt-1">
-                    <button 
+                    <button
                       onClick={() => setActiveTab('lapor')}
                       className="bg-emerald-700 hover:bg-emerald-800 text-white py-3.5 px-4 rounded-2xl font-bold text-xs shadow-md flex items-center justify-center space-x-2 transition"
                     >
                       <Megaphone className="w-4 h-4" />
                       <span>Lapor Penuh</span>
                     </button>
-                    <button 
+                    <button
                       onClick={() => setActiveTab('ai')}
                       className="bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 py-3.5 px-4 rounded-2xl font-bold text-xs shadow-xs flex items-center justify-center space-x-2 transition"
                     >
@@ -874,22 +1255,32 @@ export default function App() {
                 <div className="space-y-4">
                   <div className="bg-emerald-700 text-white p-5 rounded-3xl shadow-md space-y-2">
                     <div className="flex justify-between items-center">
-                      <span className="text-[10px] uppercase font-bold tracking-wider text-emerald-200">Mode Petugas Lapangan</span>
-                      <span className="bg-emerald-600 px-2.5 py-0.5 rounded-full text-[10px] font-bold">Shift Pagi Aktif</span>
+                      <span className="text-[10px] uppercase font-bold tracking-wider text-emerald-200">
+                        Mode Petugas Lapangan
+                      </span>
+                      <span className="bg-emerald-600 px-2.5 py-0.5 rounded-full text-[10px] font-bold">
+                        Shift Pagi Aktif
+                      </span>
                     </div>
-                    <h2 className="text-lg font-black">{authUser?.name || (loginForm.email ? loginForm.email.split('@')[0] : 'Pengguna PILAHYUK!')}</h2>
+                    <h2 className="text-lg font-black">
+                      {authUser?.name ||
+                        (loginForm.email ? loginForm.email.split('@')[0] : 'Pengguna PILAHYUK!')}
+                    </h2>
                   </div>
 
                   <div className="grid grid-cols-2 gap-3">
                     <div className="bg-white p-4 rounded-3xl border border-slate-200 shadow-xs">
                       <p className="text-[11px] text-slate-400 font-semibold">Antrean Laporan</p>
                       <p className="text-2xl font-black text-rose-600 mt-1">
-                        {recentReports.filter(r => r.status === 'Menunggu').length} <span className="text-xs font-normal text-slate-600">Lokasi Kritis</span>
+                        {recentReports.filter((r) => r.status === 'Menunggu').length}{' '}
+                        <span className="text-xs font-normal text-slate-600">Lokasi Kritis</span>
                       </p>
                     </div>
                     <div className="bg-white p-4 rounded-3xl border border-slate-200 shadow-xs">
                       <p className="text-[11px] text-slate-400 font-semibold">Tuntas Shift Ini</p>
-                      <p className="text-2xl font-black text-emerald-600 mt-1">{completedCount} <span className="text-xs font-normal text-slate-600">Titik Selesai</span></p>
+                      <p className="text-2xl font-black text-emerald-600 mt-1">
+                        {completedCount} <span className="text-xs font-normal text-slate-600">Titik Selesai</span>
+                      </p>
                     </div>
                   </div>
 
@@ -903,24 +1294,43 @@ export default function App() {
 
                     <div className="space-y-2.5">
                       {recentReports.map((rep) => (
-                        <div key={rep.id} className="p-3.5 bg-slate-50 rounded-2xl border border-slate-100 space-y-2.5">
+                        <div
+                          key={rep.id}
+                          className="p-3.5 bg-slate-50 rounded-2xl border border-slate-100 space-y-2.5"
+                        >
                           <div className="flex justify-between items-start">
                             <div>
                               <div className="flex items-center space-x-2">
-                                <span className="bg-emerald-100 text-emerald-800 text-[10px] font-bold px-2 py-0.5 rounded-md">#{rep.code}</span>
-                                <span className="font-bold text-slate-800 text-xs">{rep.location}</span>
+                                <span className="bg-emerald-100 text-emerald-800 text-[10px] font-bold px-2 py-0.5 rounded-md">
+                                  #{rep.code}
+                                </span>
+                                <span className="font-bold text-slate-800 text-xs">{rep.location_name}</span>
                               </div>
-                              <p className="text-[10px] text-slate-500 mt-1">Jenis: <span className="font-bold">{rep.type}</span> • {rep.time}</p>
+                              <p className="text-[10px] text-slate-500 mt-1">
+                                Jenis: <span className="font-bold">{rep.waste_type}</span>
+                              </p>
                             </div>
-                            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${rep.status.includes('Selesai') ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700 animate-pulse'}`}>
+                            <span
+                              className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                                rep.status?.includes('Selesai')
+                                  ? 'bg-emerald-100 text-emerald-700'
+                                  : 'bg-rose-100 text-rose-700 animate-pulse'
+                              }`}
+                            >
                               {rep.status}
                             </span>
                           </div>
 
-                          {rep.proof && (
+                          {rep.proof_image && (
                             <div className="mt-2 pt-2 border-t border-slate-200 flex items-center space-x-2">
-                              <img src={rep.proof} alt="Bukti Bersih" className="w-12 h-12 object-cover rounded-xl border border-emerald-300" />
-                              <span className="text-[10px] text-emerald-700 font-bold">✓ Terverifikasi Bersih (TPS Dikosongkan 0%)</span>
+                              <img
+                                src={rep.proof_image}
+                                alt="Bukti Bersih"
+                                className="w-12 h-12 object-cover rounded-xl border border-emerald-300"
+                              />
+                              <span className="text-[10px] text-emerald-700 font-bold">
+                                ✓ Terverifikasi Bersih (TPS Dikosongkan 0%)
+                              </span>
                             </div>
                           )}
 
@@ -948,12 +1358,14 @@ export default function App() {
                 <div>
                   <h2 className="font-extrabold text-slate-800 text-base">Daftar Titik TPS Sekolah</h2>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    {userRole === 'petugas' ? 'Kelola titik lokasi penampungan sampah (CRUD).' : 'Pantau lokasi pemilahan sampah terdekat.'}
+                    {userRole === 'petugas'
+                      ? 'Kelola titik lokasi penampungan sampah (CRUD).'
+                      : 'Pantau lokasi pemilahan sampah terdekat.'}
                   </p>
                 </div>
 
                 {userRole === 'petugas' && (
-                  <button 
+                  <button
                     onClick={handleOpenAddTps}
                     className="bg-emerald-700 hover:bg-emerald-800 text-white px-3 py-2 rounded-xl text-xs font-bold shadow-sm flex items-center gap-1 transition"
                   >
@@ -964,35 +1376,53 @@ export default function App() {
 
               <div className="space-y-3.5">
                 {tpsList.map((tps) => (
-                  <div key={tps.id} className="bg-white p-5 rounded-3xl shadow-sm border border-slate-200 space-y-3">
+                  <div
+                    key={tps.id}
+                    className="bg-white p-5 rounded-3xl shadow-sm border border-slate-200 space-y-3"
+                  >
                     <div className="flex justify-between items-start">
                       <div className="flex space-x-2">
-                        <span className="bg-emerald-100 text-emerald-800 text-[10px] font-bold px-2.5 py-1 rounded-lg">{tps.floor}</span>
-                        <span className="bg-slate-100 text-slate-600 text-[10px] font-bold px-2.5 py-1 rounded-lg">{tps.building}</span>
+                        <span className="bg-emerald-100 text-emerald-800 text-[10px] font-bold px-2.5 py-1 rounded-lg">
+                          {tps.floor}
+                        </span>
+                        <span className="bg-slate-100 text-slate-600 text-[10px] font-bold px-2.5 py-1 rounded-lg">
+                          {tps.building}
+                        </span>
                       </div>
-                      <span className={`text-[10px] font-black px-2.5 py-1 rounded-full ${tps.percentage >= 75 ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'}`}>
+                      <span
+                        className={`text-[10px] font-black px-2.5 py-1 rounded-full ${
+                          tps.percentage >= 75
+                            ? 'bg-rose-100 text-rose-700'
+                            : 'bg-emerald-100 text-emerald-700'
+                        }`}
+                      >
                         {tps.percentage}% • {tps.percentage >= 75 ? 'Penuh' : 'Tersedia'}
                       </span>
                     </div>
 
                     <div>
                       <h3 className="font-extrabold text-slate-800 text-sm">{tps.name}</h3>
-                      <p className="text-xs text-slate-600 mt-1">{tps.desc}</p>
+                      <p className="text-xs text-slate-600 mt-1">{tps.description}</p>
                     </div>
 
                     <div className="w-full bg-slate-100 h-2 rounded-full overflow-hidden mt-1">
-                      <div className={`${tps.percentage >= 75 ? 'bg-rose-700' : 'bg-emerald-600'} h-full rounded-full transition-all duration-300`} style={{ width: `${tps.percentage}%` }}></div>
+                      <div
+                        className={`${
+                          tps.percentage >= 75 ? 'bg-rose-700' : 'bg-emerald-600'
+                        } h-full rounded-full transition-all duration-300`}
+                        style={{ width: `${tps.percentage}%` }}
+                      ></div>
                     </div>
 
                     {userRole === 'petugas' && (
                       <div className="flex justify-end space-x-2 pt-2 border-t border-slate-100">
-                        <button 
+                        <button
                           onClick={() => handleOpenEditTps(tps)}
                           className="bg-slate-100 hover:bg-slate-200 text-slate-700 px-3 py-1.5 rounded-xl text-[11px] font-bold flex items-center gap-1 transition"
                         >
                           <Edit3 className="w-3.5 h-3.5" /> Edit
                         </button>
-                        <button 
+                        <button
                           onClick={() => handleDeleteTps(tps.id)}
                           className="bg-rose-50 hover:bg-rose-100 text-rose-700 px-3 py-1.5 rounded-xl text-[11px] font-bold flex items-center gap-1 transition"
                         >
@@ -1015,9 +1445,10 @@ export default function App() {
                   </div>
                   <h2 className="text-base font-black text-slate-800">Akses Dibatasi</h2>
                   <p className="text-xs text-slate-500 leading-relaxed px-2">
-                    Menu Form Lapor Cepat hanya dapat diakses oleh <span className="font-bold text-emerald-700">Guru / Pengajar</span>.
+                    Menu Form Lapor Cepat hanya dapat diakses oleh{' '}
+                    <span className="font-bold text-emerald-700">Guru / Pengajar</span>.
                   </p>
-                  <button 
+                  <button
                     onClick={() => setActiveTab('beranda')}
                     className="bg-emerald-700 hover:bg-emerald-800 text-white font-bold py-3 px-6 rounded-2xl text-xs transition shadow-md"
                   >
@@ -1027,9 +1458,13 @@ export default function App() {
               ) : (
                 <>
                   <div className="bg-emerald-700 text-white p-5 rounded-3xl shadow-md space-y-1.5">
-                    <span className="bg-white/20 text-[10px] font-black px-2.5 py-0.5 rounded-md uppercase tracking-wider">Role: Guru</span>
+                    <span className="bg-white/20 text-[10px] font-black px-2.5 py-0.5 rounded-md uppercase tracking-wider">
+                      Role: Guru
+                    </span>
                     <h2 className="text-base font-black">Form Lapor Cepat</h2>
-                    <p className="text-xs text-emerald-100">Laporkan kondisi tempat sampah sekitar secara instan.</p>
+                    <p className="text-xs text-emerald-100">
+                      Laporkan kondisi tempat sampah sekitar secara instan.
+                    </p>
                   </div>
 
                   {reportSuccess && (
@@ -1039,29 +1474,49 @@ export default function App() {
                     </div>
                   )}
 
-                  <form onSubmit={handleReportSubmit} className="bg-white p-5 rounded-3xl shadow-sm border border-slate-200 space-y-4">
+                  <form
+                    onSubmit={handleReportSubmit}
+                    className="bg-white p-5 rounded-3xl shadow-sm border border-slate-200 space-y-4"
+                  >
                     <div>
-                      <label className="block text-xs font-extrabold text-slate-700 mb-1.5">Titik Lokasi Tempat Sampah *</label>
-                      <select 
-                        value={reportForm.location}
-                        onChange={(e) => setReportForm({ ...reportForm, location: e.target.value })}
+                      <label className="block text-xs font-extrabold text-slate-700 mb-1.5">
+                        Titik Lokasi Tempat Sampah *
+                      </label>
+                      <select
+                        value={reportForm.location_name}
+                        onChange={(e) => {
+                          const found = tpsList.find((t) => t.name === e.target.value);
+                          setReportForm({
+                            ...reportForm,
+                            location_name: e.target.value,
+                            tps_id: found?.id ?? null
+                          });
+                        }}
                         className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-3.5 text-xs font-bold text-slate-800 focus:outline-none focus:border-emerald-600"
                       >
                         {tpsList.map((tps) => (
-                          <option key={tps.id} value={tps.name}>{tps.name}</option>
+                          <option key={tps.id} value={tps.name}>
+                            {tps.name}
+                          </option>
                         ))}
                       </select>
                     </div>
 
                     <div>
-                      <label className="block text-xs font-extrabold text-slate-700 mb-1.5">Jenis Sampah *</label>
+                      <label className="block text-xs font-extrabold text-slate-700 mb-1.5">
+                        Jenis Sampah *
+                      </label>
                       <div className="grid grid-cols-2 gap-2.5">
                         {['Organik', 'Anorganik'].map((type) => (
                           <button
                             key={type}
                             type="button"
-                            onClick={() => setReportForm({ ...reportForm, type })}
-                            className={`p-3 rounded-2xl border text-left transition ${reportForm.type === type ? 'border-emerald-600 bg-emerald-50/50' : 'border-slate-200 bg-slate-50'}`}
+                            onClick={() => setReportForm({ ...reportForm, waste_type: type })}
+                            className={`p-3 rounded-2xl border text-left transition ${
+                              reportForm.waste_type === type
+                                ? 'border-emerald-600 bg-emerald-50/50'
+                                : 'border-slate-200 bg-slate-50'
+                            }`}
                           >
                             <p className="font-extrabold text-xs text-slate-800">{type}</p>
                           </button>
@@ -1077,7 +1532,11 @@ export default function App() {
                             key={cond}
                             type="button"
                             onClick={() => setReportForm({ ...reportForm, condition: cond })}
-                            className={`p-3 rounded-2xl border text-left transition ${reportForm.condition === cond ? 'border-rose-600 bg-rose-50/40' : 'border-slate-200 bg-slate-50'}`}
+                            className={`p-3 rounded-2xl border text-left transition ${
+                              reportForm.condition === cond
+                                ? 'border-rose-600 bg-rose-50/40'
+                                : 'border-slate-200 bg-slate-50'
+                            }`}
                           >
                             <p className="font-extrabold text-xs text-slate-800">{cond}</p>
                           </button>
@@ -1085,7 +1544,7 @@ export default function App() {
                       </div>
                     </div>
 
-                    <button 
+                    <button
                       type="submit"
                       className="w-full bg-emerald-700 hover:bg-emerald-800 text-white font-bold py-4 rounded-2xl shadow-md transition flex items-center justify-center space-x-2 text-xs uppercase tracking-wider"
                     >
@@ -1107,9 +1566,11 @@ export default function App() {
                 <div>
                   <div className="flex items-center space-x-2">
                     <h2 className="font-extrabold text-slate-800 text-sm">Tanya Al Pilah</h2>
-                    <span className="bg-emerald-100 text-emerald-700 text-[9px] font-bold px-2 py-0.5 rounded-full">Aktif</span>
+                    <span className="bg-emerald-100 text-emerald-700 text-[9px] font-bold px-2 py-0.5 rounded-full">
+                      Aktif
+                    </span>
                   </div>
-                  <p className="text-[11px] text-slate-400">Online • Groq AI</p>
+                  <p className="text-[11px] text-slate-400">Online • Supabase Chat</p>
                 </div>
               </div>
 
@@ -1153,9 +1614,14 @@ export default function App() {
                             {room.title || 'Percakapan baru'}
                           </span>
                           <span className="block text-[9px] text-slate-400">
-                            {room.updated_at ? new Date(room.updated_at).toLocaleString('id-ID', {
-                              day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit'
-                            }) : ''}
+                            {room.updated_at
+                              ? new Date(room.updated_at).toLocaleString('id-ID', {
+                                  day: '2-digit',
+                                  month: 'short',
+                                  hour: '2-digit',
+                                  minute: '2-digit'
+                                })
+                              : ''}
                           </span>
                         </button>
                         <button
@@ -1175,9 +1641,9 @@ export default function App() {
               <div className="space-y-2">
                 <p className="text-[11px] font-bold text-slate-500 px-1">Saran Pertanyaan Cepat:</p>
                 {[
-                  "Sampah Dapur apa saja yang bisa dikompos?",
-                  "Contoh Daur Ulang Sampah Kertas & Plastik",
-                  "Cara Bikin Kompos tanpa Bau Busuk"
+                  'Sampah Dapur apa saja yang bisa dikompos?',
+                  'Contoh Daur Ulang Sampah Kertas & Plastik',
+                  'Cara Bikin Kompos tanpa Bau Busuk'
                 ].map((saran, i) => (
                   <button
                     key={i}
@@ -1198,19 +1664,41 @@ export default function App() {
 
               {chatMessages.length > 0 && (
                 <div className="space-y-3 pt-2">
-                  <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider text-center">— PERCAKAPAN —</p>
-                  {chatMessages.map((msg, index) => (
-                    <div key={index} className={`flex ${msg.sender === 'user' ? 'justify-end' : 'justify-start'}`}>
-                      <div className={`max-w-[85%] p-3.5 rounded-2xl text-xs leading-relaxed shadow-xs ${
-                        msg.sender === 'user' ? 'bg-emerald-700 text-white rounded-br-xs' : 'bg-white text-slate-800 border border-slate-200 rounded-bl-xs'
-                      }`}>
-                        <p className="whitespace-pre-line">{msg.text}</p>
-                        <span className={`block text-[9px] mt-1 text-right ${msg.sender === 'user' ? 'text-emerald-200' : 'text-slate-400'}`}>
-                          {msg.time}
-                        </span>
+                  <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider text-center">
+                    — PERCAKAPAN —
+                  </p>
+                  {chatMessages.map((msg, index) => {
+                    const isUserMsg = msg.role === 'user';
+                    const formattedTime = msg.created_at
+                      ? new Date(msg.created_at).toLocaleTimeString([], {
+                          hour: '2-digit',
+                          minute: '2-digit'
+                        })
+                      : '';
+                    return (
+                      <div
+                        key={msg.id || index}
+                        className={`flex ${isUserMsg ? 'justify-end' : 'justify-start'}`}
+                      >
+                        <div
+                          className={`max-w-[85%] p-3.5 rounded-2xl text-xs leading-relaxed shadow-xs ${
+                            isUserMsg
+                              ? 'bg-emerald-700 text-white rounded-br-xs'
+                              : 'bg-white text-slate-800 border border-slate-200 rounded-bl-xs'
+                          }`}
+                        >
+                          <p className="whitespace-pre-line">{msg.content}</p>
+                          <span
+                            className={`block text-[9px] mt-1 text-right ${
+                              isUserMsg ? 'text-emerald-200' : 'text-slate-400'
+                            }`}
+                          >
+                            {formattedTime}
+                          </span>
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                   {isAiLoading && (
                     <div className="flex justify-start">
                       <div className="bg-white p-3 rounded-2xl text-xs text-slate-400 border border-slate-200 animate-pulse">
@@ -1223,12 +1711,14 @@ export default function App() {
 
               {chatMessages.length === 0 && !isChatLoading && (
                 <p className="text-center text-[10px] text-slate-400 py-2">
-                  {activeChatRoomId ? 'Mulai percakapan di ruang ini.' : 'Pilih riwayat atau tekan Chat Baru untuk memulai.'}
+                  {activeChatRoomId
+                    ? 'Mulai percakapan di ruang ini.'
+                    : 'Pilih riwayat atau tekan Chat Baru untuk memulai.'}
                 </p>
               )}
 
               <div className="flex items-center space-x-2 bg-white p-2 rounded-2xl border border-slate-200 shadow-sm mt-4">
-                <input 
+                <input
                   type="text"
                   placeholder="Tanyakan seputar kompos & daur ulang..."
                   value={chatInput}
@@ -1236,7 +1726,7 @@ export default function App() {
                   onKeyDown={(e) => e.key === 'Enter' && handleSendToBackend()}
                   className="flex-1 bg-transparent px-3 py-2 text-xs focus:outline-none text-slate-800"
                 />
-                <button 
+                <button
                   onClick={() => handleSendToBackend()}
                   className="bg-emerald-700 hover:bg-emerald-800 text-white p-2.5 rounded-xl transition shadow-xs"
                 >
@@ -1252,12 +1742,14 @@ export default function App() {
                 <div className="w-16 h-16 bg-emerald-50 text-emerald-600 rounded-full flex items-center justify-center mx-auto border border-emerald-100 shadow-inner">
                   <ShoppingBag className="w-8 h-8" />
                 </div>
-                
+
                 <div className="inline-block bg-emerald-100 text-emerald-800 text-[10px] font-extrabold px-3 py-1 rounded-full uppercase tracking-wider">
                   SEGERA HADIR DI VERSI BERIKUTNYA
                 </div>
 
-                <h2 className="text-lg font-black text-emerald-900 tracking-tight">PILAH STORE & REWARDS</h2>
+                <h2 className="text-lg font-black text-emerald-900 tracking-tight">
+                  PILAH STORE & REWARDS
+                </h2>
 
                 <div className="bg-slate-50 p-3.5 rounded-2xl border border-slate-100 text-xs text-slate-600 italic">
                   🌱 "Kami sedang mempersiapkan pengalaman program yang jauh lebih optimal untuk Anda."
@@ -1269,7 +1761,6 @@ export default function App() {
               </div>
             </div>
           )}
-
         </main>
 
         {/* BOTTOM NAVIGATION */}
@@ -1303,7 +1794,9 @@ export default function App() {
               <button
                 key={tab.id}
                 onClick={() => setActiveTab(tab.id)}
-                className={`flex flex-col items-center py-1 px-3 transition ${isActive ? 'text-emerald-700 font-bold scale-105' : 'text-slate-400 hover:text-slate-600'}`}
+                className={`flex flex-col items-center py-1 px-3 transition ${
+                  isActive ? 'text-emerald-700 font-bold scale-105' : 'text-slate-400 hover:text-slate-600'
+                }`}
               >
                 <Icon className={`w-5 h-5 ${isActive ? 'text-emerald-700' : 'text-slate-400'}`} />
                 <span className="text-[10px] mt-1">{tab.label}</span>
@@ -1311,7 +1804,6 @@ export default function App() {
             );
           })}
         </nav>
-
       </div>
     </div>
   );
