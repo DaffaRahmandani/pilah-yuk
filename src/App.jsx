@@ -39,10 +39,13 @@ const SESSION_USER_KEY = 'pilahyuk_supabase_user';
 
 export default function App() {
   const [isLoggedIn, setIsLoggedIn] = useState(false);
-  const [authMode, setAuthMode] = useState('login');
+  const [authMode, setAuthMode] = useState('login'); // 'login' | 'register' | 'reset'
   const [authError, setAuthError] = useState('');
+  const [authNotice, setAuthNotice] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
   const [registerName, setRegisterName] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
   const [authUser, setAuthUser] = useState(null);
 
   const [loginForm, setLoginForm] = useState({
@@ -57,6 +60,9 @@ export default function App() {
 
   // State Data Titik TPS (sesuai kolom tps_locations: id, name, floor, building, description, types, percentage, status)
   const [tpsList, setTpsList] = useState([]);
+
+  // State Rasio Jenis Sampah murni dari Supabase (compartments + sensor_readings)
+  const [wasteRatio, setWasteRatio] = useState({ organik: 0, anorganik: 0 });
 
   const totalPercentageSum = tpsList.reduce(
     (acc, tps) => acc + Number(tps.percentage || 0),
@@ -115,6 +121,60 @@ export default function App() {
     return supabase;
   };
 
+  // Hitung rasio Organik & Anorganik murni dari compartments & sensor_readings
+  const loadWasteRatioFromSupabase = async () => {
+    const client = ensureSupabase();
+
+    const { data: comps, error: compErr } = await client
+      .from('compartments')
+      .select('id, category');
+
+    const { data: readings, error: readErr } = await client
+      .from('sensor_readings')
+      .select('compartment_id, fill_percentage, recorded_at')
+      .order('recorded_at', { ascending: false });
+
+    if (compErr || readErr || !comps?.length || !readings?.length) {
+      setWasteRatio({ organik: 0, anorganik: 0 });
+      return;
+    }
+
+    const latestReadingByComp = new Map();
+    for (const row of readings) {
+      if (
+        !latestReadingByComp.has(row.compartment_id) &&
+        row.fill_percentage !== null &&
+        row.fill_percentage !== undefined
+      ) {
+        latestReadingByComp.set(row.compartment_id, Number(row.fill_percentage));
+      }
+    }
+
+    const organikValues = [];
+    const anorganikValues = [];
+
+    for (const comp of comps) {
+      if (!latestReadingByComp.has(comp.id)) continue;
+      const val = latestReadingByComp.get(comp.id);
+      if (comp.category === 'organik') organikValues.push(val);
+      if (comp.category === 'anorganik') anorganikValues.push(val);
+    }
+
+    const totalOrganik = organikValues.reduce((sum, n) => sum + n, 0);
+    const totalAnorganik = anorganikValues.reduce((sum, n) => sum + n, 0);
+    const totalGabungan = totalOrganik + totalAnorganik;
+
+    if (totalGabungan <= 0) {
+      setWasteRatio({ organik: 0, anorganik: 0 });
+      return;
+    }
+
+    const organikPct = Math.round((totalOrganik / totalGabungan) * 100);
+    const anorganikPct = Math.round((totalAnorganik / totalGabungan) * 100);
+
+    setWasteRatio({ organik: organikPct, anorganik: anorganikPct });
+  };
+
   // Pulihkan sesi user dari sessionStorage dan verifikasi ke tabel public.users
   useEffect(() => {
     const savedRaw = sessionStorage.getItem(SESSION_USER_KEY);
@@ -144,7 +204,7 @@ export default function App() {
     }
   }, []);
 
-  // Muat data tps_locations dan reports dari Supabase saat login
+  // Muat data tps_locations, reports, dan rasio jenis sampah dari Supabase saat login
   const loadTpsAndReports = async () => {
     const client = ensureSupabase();
 
@@ -172,6 +232,8 @@ export default function App() {
 
     if (repError) throw repError;
     setRecentReports(repData || []);
+
+    await loadWasteRatioFromSupabase();
   };
 
   useEffect(() => {
@@ -305,6 +367,7 @@ export default function App() {
   const handleLoginSubmit = async (e) => {
     e.preventDefault();
     setAuthError('');
+    setAuthNotice('');
     setAuthLoading(true);
 
     try {
@@ -370,6 +433,61 @@ export default function App() {
       }
     } catch (error) {
       setAuthError(error.message || 'Tidak dapat menghubungi Supabase.');
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  // Reset kata sandi berdasarkan email pada tabel public.users
+  const handleResetPasswordSubmit = async (e) => {
+    e.preventDefault();
+    setAuthError('');
+    setAuthNotice('');
+    setAuthLoading(true);
+
+    try {
+      const client = ensureSupabase();
+      const cleanEmail = loginForm.email.trim().toLowerCase();
+
+      if (!cleanEmail) {
+        throw new Error('Email sekolah wajib diisi.');
+      }
+      if (newPassword.length < 8) {
+        throw new Error('Kata sandi baru minimal 8 karakter.');
+      }
+      if (newPassword !== confirmNewPassword) {
+        throw new Error('Konfirmasi kata sandi baru tidak cocok.');
+      }
+
+      const { data: existingUser, error: findError } = await client
+        .from('users')
+        .select('id, email')
+        .eq('email', cleanEmail)
+        .maybeSingle();
+
+      if (findError) {
+        throw new Error(findError.message || 'Gagal memeriksa email.');
+      }
+      if (!existingUser) {
+        throw new Error('Email belum terdaftar di sistem sekolah.');
+      }
+
+      const { error: updateError } = await client
+        .from('users')
+        .update({ password_hash: newPassword })
+        .eq('id', existingUser.id);
+
+      if (updateError) {
+        throw new Error(updateError.message || 'Gagal memperbarui kata sandi.');
+      }
+
+      setNewPassword('');
+      setConfirmNewPassword('');
+      setLoginForm((prev) => ({ ...prev, password: '' }));
+      setAuthMode('login');
+      setAuthNotice('Kata sandi berhasil diperbarui. Silakan masuk dengan kata sandi baru.');
+    } catch (error) {
+      setAuthError(error.message || 'Tidak dapat mereset kata sandi.');
     } finally {
       setAuthLoading(false);
     }
@@ -703,10 +821,17 @@ export default function App() {
               <Leaf className="w-8 h-8" />
             </div>
             <h1 className="text-2xl font-black text-emerald-800 tracking-tight">PILAHYUK!</h1>
-            <p className="text-xs text-slate-400 font-medium">Silakan masuk untuk mengakses sistem sekolah</p>
+            <p className="text-xs text-slate-400 font-medium">
+              {authMode === 'reset'
+                ? 'Atur ulang kata sandi akun sekolah Anda'
+                : 'Silakan masuk untuk mengakses sistem sekolah'}
+            </p>
           </div>
 
-          <form onSubmit={handleLoginSubmit} className="space-y-4">
+          <form
+            onSubmit={authMode === 'reset' ? handleResetPasswordSubmit : handleLoginSubmit}
+            className="space-y-4"
+          >
             {authMode === 'register' && (
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">Nama lengkap</label>
@@ -768,21 +893,80 @@ export default function App() {
               </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1.5">Kata Sandi</label>
-              <div className="relative">
-                <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
-                <input
-                  type="password"
-                  required
-                  placeholder={authMode === 'register' ? 'Minimal 8 karakter' : 'Masukkan kata sandi'}
-                  minLength={authMode === 'register' ? 8 : undefined}
-                  value={loginForm.password}
-                  onChange={(e) => setLoginForm({ ...loginForm, password: e.target.value })}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-2xl pl-10 pr-4 py-3 text-xs text-slate-800 focus:outline-none focus:border-emerald-600"
-                />
+            {authMode !== 'reset' ? (
+              <div>
+                <div className="flex justify-between items-center mb-1.5">
+                  <label className="block text-xs font-bold text-slate-700">Kata Sandi</label>
+                  {authMode === 'login' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuthMode('reset');
+                        setAuthError('');
+                        setAuthNotice('');
+                        setNewPassword('');
+                        setConfirmNewPassword('');
+                      }}
+                      className="text-[11px] font-bold text-emerald-700 hover:text-emerald-900"
+                    >
+                      Lupa kata sandi?
+                    </button>
+                  )}
+                </div>
+                <div className="relative">
+                  <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
+                  <input
+                    type="password"
+                    required
+                    placeholder={authMode === 'register' ? 'Minimal 8 karakter' : 'Masukkan kata sandi'}
+                    minLength={authMode === 'register' ? 8 : undefined}
+                    value={loginForm.password}
+                    onChange={(e) => setLoginForm({ ...loginForm, password: e.target.value })}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-2xl pl-10 pr-4 py-3 text-xs text-slate-800 focus:outline-none focus:border-emerald-600"
+                  />
+                </div>
               </div>
-            </div>
+            ) : (
+              <>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">Kata Sandi Baru</label>
+                  <div className="relative">
+                    <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
+                    <input
+                      type="password"
+                      required
+                      minLength={8}
+                      placeholder="Minimal 8 karakter"
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      className="w-full bg-slate-50 border border-slate-200 rounded-2xl pl-10 pr-4 py-3 text-xs text-slate-800 focus:outline-none focus:border-emerald-600"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">Konfirmasi Kata Sandi Baru</label>
+                  <div className="relative">
+                    <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
+                    <input
+                      type="password"
+                      required
+                      minLength={8}
+                      placeholder="Ulangi kata sandi baru"
+                      value={confirmNewPassword}
+                      onChange={(e) => setConfirmNewPassword(e.target.value)}
+                      className="w-full bg-slate-50 border border-slate-200 rounded-2xl pl-10 pr-4 py-3 text-xs text-slate-800 focus:outline-none focus:border-emerald-600"
+                    />
+                  </div>
+                </div>
+              </>
+            )}
+
+            {authNotice && (
+              <p className="text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl p-3 font-medium">
+                {authNotice}
+              </p>
+            )}
 
             {authError && (
               <p role="alert" className="text-xs text-red-700 bg-red-50 border border-red-100 rounded-xl p-3">
@@ -795,20 +979,41 @@ export default function App() {
               disabled={authLoading}
               className="w-full bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white font-bold py-3.5 rounded-2xl shadow-md transition text-xs uppercase tracking-wider mt-2"
             >
-              {authLoading ? 'Memproses...' : authMode === 'register' ? 'Buat Akun' : 'Masuk Aplikasi'}
+              {authLoading
+                ? 'Memproses...'
+                : authMode === 'reset'
+                ? 'Simpan Kata Sandi Baru'
+                : authMode === 'register'
+                ? 'Buat Akun'
+                : 'Masuk Aplikasi'}
             </button>
           </form>
 
-          <button
-            type="button"
-            onClick={() => {
-              setAuthMode(authMode === 'login' ? 'register' : 'login');
-              setAuthError('');
-            }}
-            className="w-full text-xs font-bold text-emerald-700 hover:text-emerald-900"
-          >
-            {authMode === 'login' ? 'Belum punya akun? Daftar sekarang' : 'Sudah punya akun? Masuk'}
-          </button>
+          {authMode === 'reset' ? (
+            <button
+              type="button"
+              onClick={() => {
+                setAuthMode('login');
+                setAuthError('');
+                setAuthNotice('');
+              }}
+              className="w-full text-xs font-bold text-emerald-700 hover:text-emerald-900"
+            >
+              Kembali ke halaman Masuk
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                setAuthMode(authMode === 'login' ? 'register' : 'login');
+                setAuthError('');
+                setAuthNotice('');
+              }}
+              className="w-full text-xs font-bold text-emerald-700 hover:text-emerald-900"
+            >
+              {authMode === 'login' ? 'Belum punya akun? Daftar sekarang' : 'Sudah punya akun? Masuk'}
+            </button>
+          )}
 
           <div className="bg-emerald-50/50 p-3.5 rounded-2xl border border-emerald-100 text-center">
             <p className="text-[11px] text-emerald-800 font-medium">
@@ -1159,9 +1364,7 @@ export default function App() {
                   <div className="bg-white p-5 rounded-3xl shadow-sm border border-slate-200 space-y-3">
                     <div className="flex justify-between items-center">
                       <h3 className="font-bold text-slate-800 text-sm">Rasio Jenis Sampah</h3>
-                      <span className="text-xs font-bold text-emerald-600 bg-emerald-50 px-2.5 py-1 rounded-full">
-                        +14% terpilah baik
-                      </span>
+                      <span className="text-xs font-medium text-slate-400">Supabase</span>
                     </div>
 
                     <div className="grid grid-cols-2 gap-4">
@@ -1170,7 +1373,7 @@ export default function App() {
                           <span className="w-2.5 h-2.5 rounded-full bg-emerald-600"></span>
                           <span>Organik</span>
                         </div>
-                        <p className="text-2xl font-black text-emerald-700 mt-0.5">62%</p>
+                        <p className="text-2xl font-black text-emerald-700 mt-0.5">{wasteRatio.organik}%</p>
                         <p className="text-[10px] text-slate-400 font-medium">Sisa makanan & daun</p>
                       </div>
                       <div>
@@ -1178,14 +1381,20 @@ export default function App() {
                           <span className="w-2.5 h-2.5 rounded-full bg-cyan-700"></span>
                           <span>Anorganik</span>
                         </div>
-                        <p className="text-2xl font-black text-cyan-800 mt-0.5">38%</p>
+                        <p className="text-2xl font-black text-cyan-800 mt-0.5">{wasteRatio.anorganik}%</p>
                         <p className="text-[10px] text-slate-400 font-medium">Botol & kertas</p>
                       </div>
                     </div>
 
                     <div className="w-full bg-slate-100 h-3 rounded-full overflow-hidden flex">
-                      <div className="bg-emerald-600 h-full" style={{ width: '62%' }}></div>
-                      <div className="bg-cyan-700 h-full" style={{ width: '38%' }}></div>
+                      <div
+                        className="bg-emerald-600 h-full transition-all duration-300"
+                        style={{ width: `${Math.min(100, Math.max(0, wasteRatio.organik))}%` }}
+                      ></div>
+                      <div
+                        className="bg-cyan-700 h-full transition-all duration-300"
+                        style={{ width: `${Math.min(100, Math.max(0, wasteRatio.anorganik))}%` }}
+                      ></div>
                     </div>
                   </div>
 
