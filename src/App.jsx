@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useRef, useCallback } from 'react';
 import { createClient } from '@supabase/supabase-js';
 import {
   LayoutDashboard,
@@ -25,7 +25,9 @@ import {
   Camera,
   Plus,
   Edit3,
-  Trash2
+  Trash2,
+  Eye,
+  EyeOff
 } from 'lucide-react';
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || '';
@@ -36,6 +38,8 @@ const supabase =
     : null;
 
 const SESSION_USER_KEY = 'pilahyuk_supabase_user';
+const LAST_ACTIVITY_KEY = 'pilahyuk_last_activity';
+const IDLE_TIMEOUT_MS = 15 * 60 * 1000; // 15 menit tidak ada aktivitas -> auto logout
 
 export default function App() {
   const [isLoggedIn, setIsLoggedIn] = useState(false);
@@ -48,6 +52,13 @@ export default function App() {
   const [confirmNewPassword, setConfirmNewPassword] = useState('');
   const [authUser, setAuthUser] = useState(null);
 
+  // State Show/Hide Password
+  const [showPassword, setShowPassword] = useState(false);
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+
+  const idleTimerRef = useRef(null);
+
   const [loginForm, setLoginForm] = useState({
     email: '',
     password: '',
@@ -58,10 +69,10 @@ export default function App() {
   const [userRole, setUserRole] = useState('guru');
   const [showProfileModal, setShowProfileModal] = useState(false);
 
-  // State Data Titik TPS (sesuai kolom tps_locations: id, name, floor, building, description, types, percentage, status)
+  // State Data Titik TPS
   const [tpsList, setTpsList] = useState([]);
 
-  // State Rasio Jenis Sampah murni dari Supabase (compartments + sensor_readings)
+  // State Rasio Jenis Sampah murni dari Supabase
   const [wasteRatio, setWasteRatio] = useState({ organik: 0, anorganik: 0 });
 
   const totalPercentageSum = tpsList.reduce(
@@ -90,7 +101,7 @@ export default function App() {
     status: 'Tersedia'
   });
 
-  // State Lapor (sesuai kolom reports: id, code, user_id, tps_id, location_name, waste_type, status, proof_image)
+  // State Lapor
   const [reportForm, setReportForm] = useState({
     tps_id: null,
     location_name: '',
@@ -104,7 +115,7 @@ export default function App() {
   const [proofImage, setProofImage] = useState(null);
   const [completedCount, setCompletedCount] = useState(0);
 
-  // State AI Helper (sesuai chat_rooms & chat_messages: role 'user' | 'assistant', content)
+  // State AI Helper
   const [chatInput, setChatInput] = useState('');
   const [chatMessages, setChatMessages] = useState([]);
   const [chatRooms, setChatRooms] = useState([]);
@@ -120,6 +131,62 @@ export default function App() {
     }
     return supabase;
   };
+
+  // Fungsi Logout (mendukung alasan sesi habis otomatis)
+  const handleLogout = useCallback((reasonMessage = '') => {
+    if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
+    sessionStorage.removeItem(SESSION_USER_KEY);
+    sessionStorage.removeItem(LAST_ACTIVITY_KEY);
+    setAuthUser(null);
+    setIsLoggedIn(false);
+    setChatRooms([]);
+    setActiveChatRoomId(null);
+    setChatMessages([]);
+    setChatInput('');
+    setShowProfileModal(false);
+    setShowPassword(false);
+    setLoginForm({ email: '', password: '', role: 'guru' });
+    if (reasonMessage) {
+      setAuthNotice(reasonMessage);
+    }
+  }, []);
+
+  // Pantau aktivitas pengguna untuk Session Idle Timeout
+  useEffect(() => {
+    if (!isLoggedIn) return;
+
+    const resetIdleTimer = () => {
+      sessionStorage.setItem(LAST_ACTIVITY_KEY, String(Date.now()));
+      if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
+
+      idleTimerRef.current = setTimeout(() => {
+        handleLogout('Sesi berakhir otomatis karena tidak ada aktivitas selama 15 menit. Silakan masuk kembali.');
+      }, IDLE_TIMEOUT_MS);
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        const lastActive = Number(sessionStorage.getItem(LAST_ACTIVITY_KEY) || 0);
+        if (lastActive && Date.now() - lastActive >= IDLE_TIMEOUT_MS) {
+          handleLogout('Sesi Anda telah kedaluwarsa. Silakan masuk kembali.');
+          return;
+        }
+        resetIdleTimer();
+      }
+    };
+
+    const activityEvents = ['mousemove', 'mousedown', 'keydown', 'scroll', 'touchstart'];
+    activityEvents.forEach((event) => window.addEventListener(event, resetIdleTimer, { passive: true }));
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    resetIdleTimer();
+
+    return () => {
+      if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
+      activityEvents.forEach((event) => window.removeEventListener(event, resetIdleTimer));
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [isLoggedIn, handleLogout]);
 
   // Hitung rasio Organik & Anorganik murni dari compartments & sensor_readings
   const loadWasteRatioFromSupabase = async () => {
@@ -175,10 +242,18 @@ export default function App() {
     setWasteRatio({ organik: organikPct, anorganik: anorganikPct });
   };
 
-  // Pulihkan sesi user dari sessionStorage dan verifikasi ke tabel public.users
+  // Pulihkan sesi user dari sessionStorage dan cek apakah sudah melewati batas idle
   useEffect(() => {
     const savedRaw = sessionStorage.getItem(SESSION_USER_KEY);
     if (!savedRaw || !supabase) return;
+
+    const lastActive = Number(sessionStorage.getItem(LAST_ACTIVITY_KEY) || 0);
+    if (lastActive && Date.now() - lastActive >= IDLE_TIMEOUT_MS) {
+      sessionStorage.removeItem(SESSION_USER_KEY);
+      sessionStorage.removeItem(LAST_ACTIVITY_KEY);
+      setAuthNotice('Sesi Anda telah kedaluwarsa. Silakan masuk kembali.');
+      return;
+    }
 
     try {
       const savedUser = JSON.parse(savedRaw);
@@ -192,8 +267,10 @@ export default function App() {
         .then(({ data, error }) => {
           if (error || !data) {
             sessionStorage.removeItem(SESSION_USER_KEY);
+            sessionStorage.removeItem(LAST_ACTIVITY_KEY);
             return;
           }
+          sessionStorage.setItem(LAST_ACTIVITY_KEY, String(Date.now()));
           setAuthUser(data);
           setUserRole(data.role);
           setLoginForm((current) => ({ ...current, email: data.email }));
@@ -201,6 +278,7 @@ export default function App() {
         });
     } catch {
       sessionStorage.removeItem(SESSION_USER_KEY);
+      sessionStorage.removeItem(LAST_ACTIVITY_KEY);
     }
   }, []);
 
@@ -363,7 +441,7 @@ export default function App() {
     };
   }, [isLoggedIn, authUser?.id]);
 
-  // Autentikasi ke tabel public.users (role: 'guru' | 'petugas')
+  // Autentikasi ke tabel public.users
   const handleLoginSubmit = async (e) => {
     e.preventDefault();
     setAuthError('');
@@ -398,6 +476,7 @@ export default function App() {
         }
 
         sessionStorage.setItem(SESSION_USER_KEY, JSON.stringify(data));
+        sessionStorage.setItem(LAST_ACTIVITY_KEY, String(Date.now()));
         setAuthUser(data);
         setUserRole(data.role);
         setIsLoggedIn(true);
@@ -426,6 +505,7 @@ export default function App() {
         };
 
         sessionStorage.setItem(SESSION_USER_KEY, JSON.stringify(safeUser));
+        sessionStorage.setItem(LAST_ACTIVITY_KEY, String(Date.now()));
         setAuthUser(safeUser);
         setUserRole(safeUser.role);
         setIsLoggedIn(true);
@@ -483,6 +563,8 @@ export default function App() {
 
       setNewPassword('');
       setConfirmNewPassword('');
+      setShowNewPassword(false);
+      setShowConfirmPassword(false);
       setLoginForm((prev) => ({ ...prev, password: '' }));
       setAuthMode('login');
       setAuthNotice('Kata sandi berhasil diperbarui. Silakan masuk dengan kata sandi baru.');
@@ -491,18 +573,6 @@ export default function App() {
     } finally {
       setAuthLoading(false);
     }
-  };
-
-  const handleLogout = () => {
-    sessionStorage.removeItem(SESSION_USER_KEY);
-    setAuthUser(null);
-    setIsLoggedIn(false);
-    setChatRooms([]);
-    setActiveChatRoomId(null);
-    setChatMessages([]);
-    setChatInput('');
-    setShowProfileModal(false);
-    setLoginForm({ email: '', password: '', role: 'guru' });
   };
 
   // CRUD Titik TPS pada tabel tps_locations
@@ -598,7 +668,7 @@ export default function App() {
     }
   };
 
-  // Petugas menyelesaikan tugas -> update reports, cleaning_records, & tps_locations (0%)
+  // Petugas menyelesaikan tugas
   const handleSubmitProof = async (e) => {
     e.preventDefault();
     if (!proofImage && !selectedTask?.proof_image) {
@@ -670,7 +740,7 @@ export default function App() {
     }
   };
 
-  // Simpan pesan ke tabel chat_messages (role: 'user' | 'assistant', content)
+  // Simpan pesan ke tabel chat_messages
   const handleSendToBackend = async (textToSend) => {
     const query = (textToSend || chatInput).trim();
     if (!query || isAiLoading) return;
@@ -754,7 +824,7 @@ export default function App() {
     }
   };
 
-  // Guru mengirim laporan ke tabel reports & menaikkan persentase tps_locations menjadi 90%
+  // Guru mengirim laporan ke tabel reports
   const handleReportSubmit = async (e) => {
     e.preventDefault();
     if (userRole === 'petugas') return;
@@ -906,6 +976,7 @@ export default function App() {
                         setAuthNotice('');
                         setNewPassword('');
                         setConfirmNewPassword('');
+                        setShowPassword(false);
                       }}
                       className="text-[11px] font-bold text-emerald-700 hover:text-emerald-900"
                     >
@@ -916,14 +987,22 @@ export default function App() {
                 <div className="relative">
                   <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
                   <input
-                    type="password"
+                    type={showPassword ? 'text' : 'password'}
                     required
                     placeholder={authMode === 'register' ? 'Minimal 8 karakter' : 'Masukkan kata sandi'}
                     minLength={authMode === 'register' ? 8 : undefined}
                     value={loginForm.password}
                     onChange={(e) => setLoginForm({ ...loginForm, password: e.target.value })}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-2xl pl-10 pr-4 py-3 text-xs text-slate-800 focus:outline-none focus:border-emerald-600"
+                    className="w-full bg-slate-50 border border-slate-200 rounded-2xl pl-10 pr-10 py-3 text-xs text-slate-800 focus:outline-none focus:border-emerald-600"
                   />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Lihat kata sandi'}
+                    className="absolute right-3.5 top-3 text-slate-400 hover:text-slate-600 focus:outline-none"
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
                 </div>
               </div>
             ) : (
@@ -933,14 +1012,22 @@ export default function App() {
                   <div className="relative">
                     <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
                     <input
-                      type="password"
+                      type={showNewPassword ? 'text' : 'password'}
                       required
                       minLength={8}
                       placeholder="Minimal 8 karakter"
                       value={newPassword}
                       onChange={(e) => setNewPassword(e.target.value)}
-                      className="w-full bg-slate-50 border border-slate-200 rounded-2xl pl-10 pr-4 py-3 text-xs text-slate-800 focus:outline-none focus:border-emerald-600"
+                      className="w-full bg-slate-50 border border-slate-200 rounded-2xl pl-10 pr-10 py-3 text-xs text-slate-800 focus:outline-none focus:border-emerald-600"
                     />
+                    <button
+                      type="button"
+                      onClick={() => setShowNewPassword((prev) => !prev)}
+                      aria-label={showNewPassword ? 'Sembunyikan kata sandi baru' : 'Lihat kata sandi baru'}
+                      className="absolute right-3.5 top-3 text-slate-400 hover:text-slate-600 focus:outline-none"
+                    >
+                      {showNewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
                   </div>
                 </div>
 
@@ -949,14 +1036,22 @@ export default function App() {
                   <div className="relative">
                     <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
                     <input
-                      type="password"
+                      type={showConfirmPassword ? 'text' : 'password'}
                       required
                       minLength={8}
                       placeholder="Ulangi kata sandi baru"
                       value={confirmNewPassword}
                       onChange={(e) => setConfirmNewPassword(e.target.value)}
-                      className="w-full bg-slate-50 border border-slate-200 rounded-2xl pl-10 pr-4 py-3 text-xs text-slate-800 focus:outline-none focus:border-emerald-600"
+                      className="w-full bg-slate-50 border border-slate-200 rounded-2xl pl-10 pr-10 py-3 text-xs text-slate-800 focus:outline-none focus:border-emerald-600"
                     />
+                    <button
+                      type="button"
+                      onClick={() => setShowConfirmPassword((prev) => !prev)}
+                      aria-label={showConfirmPassword ? 'Sembunyikan konfirmasi kata sandi' : 'Lihat konfirmasi kata sandi'}
+                      className="absolute right-3.5 top-3 text-slate-400 hover:text-slate-600 focus:outline-none"
+                    >
+                      {showConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
                   </div>
                 </div>
               </>
@@ -996,6 +1091,8 @@ export default function App() {
                 setAuthMode('login');
                 setAuthError('');
                 setAuthNotice('');
+                setShowNewPassword(false);
+                setShowConfirmPassword(false);
               }}
               className="w-full text-xs font-bold text-emerald-700 hover:text-emerald-900"
             >
@@ -1008,6 +1105,7 @@ export default function App() {
                 setAuthMode(authMode === 'login' ? 'register' : 'login');
                 setAuthError('');
                 setAuthNotice('');
+                setShowPassword(false);
               }}
               className="w-full text-xs font-bold text-emerald-700 hover:text-emerald-900"
             >
@@ -1299,7 +1397,7 @@ export default function App() {
               </div>
 
               <button
-                onClick={handleLogout}
+                onClick={() => handleLogout()}
                 className="w-full bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold py-3.5 rounded-2xl transition flex items-center justify-center space-x-2 text-xs uppercase tracking-wider border border-rose-200 shadow-xs"
               >
                 <LogOut className="w-4 h-4" />
